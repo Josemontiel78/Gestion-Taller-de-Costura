@@ -14,17 +14,21 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AuditEntityType,
+  AuditLogEntry,
   Client,
   CounterDoc,
   Course,
   CourseModule,
   Enrollment,
+  ImportBatch,
   Product,
   Sale,
   ServiceCatalogItem,
   StaffMember,
   WorkOrder,
 } from '../types/models';
+import { XlsmImportPlan } from '../utils/xlsmImporter';
 import {
   formatCode,
   formatRUT,
@@ -161,6 +165,8 @@ export async function loadAllWorkspaceData(uid: string) {
     enrollments,
     products,
     sales,
+    importBatches,
+    auditLogs,
   ] = await Promise.all([
     fetchCol<Client>('clients', 400),
     fetchCol<StaffMember>('staff', 150),
@@ -171,6 +177,8 @@ export async function loadAllWorkspaceData(uid: string) {
     fetchCol<Enrollment>('enrollments', 300),
     fetchCol<Product>('products', 250),
     fetchCol<Sale>('sales', 300),
+    fetchCol<ImportBatch>('importBatches', 50),
+    fetchCol<AuditLogEntry>('auditLogs', 100),
   ]);
 
   return {
@@ -185,6 +193,12 @@ export async function loadAllWorkspaceData(uid: string) {
     enrollments,
     products: products.sort((a, b) => a.name.localeCompare(b.name)),
     sales: sales.sort((a, b) => (b.saleDate || '').localeCompare(a.saleDate || '')),
+    importBatches: importBatches.sort((a, b) =>
+      (b.importedAtISO || '').localeCompare(a.importedAtISO || '')
+    ),
+    auditLogs: auditLogs.sort((a, b) =>
+      (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+    ),
   };
 }
 
@@ -199,6 +213,7 @@ export async function createClient(
     notes: string;
     createdAtDate?: string;
     codeOverride?: string;
+    importBatchId?: string;
   }
 ): Promise<Client> {
   const code = input.codeOverride || (await reserveCode(uid, 'lastClientNum', 'CLI'));
@@ -206,7 +221,7 @@ export async function createClient(
   const normPhone = normalizePhone(input.phoneRaw);
   const fullName = clampStr(input.fullName, 140);
   const rut = clampStr(formatRUT(input.rut), 20);
-  const docData = {
+  const docData: Record<string, unknown> = {
     ownerId: uid,
     code,
     rut,
@@ -221,21 +236,25 @@ export async function createClient(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (input.importBatchId) {
+    docData.importBatchId = clampStr(input.importBatchId, 128);
+  }
   try {
     await setDoc(doc(db, 'clients', id), docData);
     return {
       id,
-      ownerId: docData.ownerId,
-      code: docData.code,
-      rut: docData.rut,
-      fullName: docData.fullName,
-      normalizedName: docData.normalizedName,
-      phone: docData.phone,
-      phoneRaw: docData.phoneRaw,
-      phoneValid: docData.phoneValid,
-      email: docData.email,
-      createdAtDate: docData.createdAtDate,
-      notes: docData.notes,
+      ownerId: uid,
+      code,
+      rut,
+      fullName,
+      normalizedName: docData.normalizedName as string,
+      phone: docData.phone as string,
+      phoneRaw: docData.phoneRaw as string,
+      phoneValid: docData.phoneValid as boolean,
+      email: docData.email as string,
+      createdAtDate: docData.createdAtDate as string,
+      notes: docData.notes as string,
+      ...(input.importBatchId ? { importBatchId: clampStr(input.importBatchId, 128) } : {}),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `clients/${id}`);
@@ -418,10 +437,10 @@ export async function createWorkOrder(
   const trimmedItems = input.items.slice(0, 30);
   const calc = recalcWorkOrderItems(trimmedItems, input.deposit);
   const cleanDeposit = safeNonNeg(input.deposit);
-  const payload = {
+  const payload: Record<string, unknown> = {
     ownerId: uid,
     code,
-    clientId: input.clientId,
+    clientId: input.clientId || '',
     clientName: clampStr(input.clientName, 140),
     clientRut: clampStr(formatRUT(input.clientRut), 20),
     clientPhone: clampStr(input.clientPhone, 24),
@@ -457,6 +476,12 @@ export async function createWorkOrder(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (input.serviceAxis) payload.serviceAxis = input.serviceAxis;
+  if (input.unlinkedReason) payload.unlinkedReason = clampStr(input.unlinkedReason, 60);
+  if (input.importBatchId) payload.importBatchId = clampStr(input.importBatchId, 128);
+  if (input.sourceSheet) payload.sourceSheet = clampStr(input.sourceSheet, 120);
+  if (typeof input.sourceRow === 'number' && input.sourceRow >= 0) payload.sourceRow = Math.round(input.sourceRow);
+  if (input.machineInfo) payload.machineInfo = clampStr(input.machineInfo, 200);
 
   try {
     await setDoc(doc(db, 'workOrders', id), payload);
@@ -485,7 +510,7 @@ export async function updateWorkOrder(
   const trimmedItems = input.items.slice(0, 30);
   const calc = recalcWorkOrderItems(trimmedItems, input.deposit);
   const cleanDeposit = safeNonNeg(input.deposit);
-  const patch = {
+  const patch: Record<string, unknown> = {
     clientId: input.clientId,
     clientName: clampStr(input.clientName, 140),
     clientRut: clampStr(formatRUT(input.clientRut), 20),
@@ -521,6 +546,13 @@ export async function updateWorkOrder(
     hasUnquoted: calc.hasUnquoted,
     updatedAt: serverTimestamp(),
   };
+  if (input.clientId) {
+    patch.unlinkedReason = '';
+  } else if (input.unlinkedReason) {
+    patch.unlinkedReason = clampStr(input.unlinkedReason, 60);
+  }
+  if (input.serviceAxis) patch.serviceAxis = input.serviceAxis;
+  if (input.machineInfo !== undefined) patch.machineInfo = clampStr(input.machineInfo, 200);
 
   try {
     await updateDoc(doc(db, 'workOrders', id), patch);
@@ -792,7 +824,7 @@ export async function saveProduct(
 ): Promise<Product> {
   const isNew = !input.id;
   const id = input.id || generateShortId('prd');
-  const data = {
+  const data: Record<string, unknown> = {
     sku: clampStr(input.sku, 40),
     name: clampStr(input.name, 140),
     line: input.line,
@@ -807,6 +839,22 @@ export async function saveProduct(
     active: Boolean(input.active),
     updatedAt: serverTimestamp(),
   };
+  if (input.originSource) data.originSource = input.originSource;
+  if (input.cutDate !== undefined) data.cutDate = clampStr(normalizeDateInput(input.cutDate), 20);
+  if (input.importBatchId && isNew) data.importBatchId = clampStr(input.importBatchId, 128);
+  if (input.hygienization) {
+    data.hygienization = {
+      preCutDone: Boolean(input.hygienization.preCutDone),
+      focalizedClean: Boolean(input.hygienization.focalizedClean),
+      neutralSoap: Boolean(input.hygienization.neutralSoap),
+      whiteVinegar: Boolean(input.hygienization.whiteVinegar),
+      naturalHerbs: Boolean(input.hygienization.naturalHerbs),
+      sunDried: Boolean(input.hygienization.sunDried),
+      steamIroned: Boolean(input.hygienization.steamIroned),
+      date: clampStr(normalizeDateInput(input.hygienization.date), 20),
+      notes: clampStr(input.hygienization.notes, 300),
+    };
+  }
   try {
     if (isNew) {
       await setDoc(doc(db, 'products', id), {
@@ -818,7 +866,7 @@ export async function saveProduct(
       await updateDoc(doc(db, 'products', id), data);
     }
     const { updatedAt: _u, ...rest } = data;
-    return { id, ownerId: uid, ...rest };
+    return { id, ownerId: uid, ...rest } as Product;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `products/${id}`);
   }
@@ -1215,5 +1263,264 @@ export async function seedStarterData(uid: string): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seedStarterData');
+  }
+}
+
+// --- Commit Integral .xlsm Multi-Sheet Import Plan with Auditable Batch & Log ---
+export async function commitIntegralImportPlan(
+  uid: string,
+  plan: XlsmImportPlan,
+  userEmail: string,
+  existingOrderCodes: string[] = [],
+  onProgress?: (label: string, current: number, total: number) => void
+): Promise<ImportBatch> {
+  const tempToRealClientId = new Map<string, string>();
+  const usedOrderCodes = new Set(existingOrderCodes.map((c) => c.toUpperCase()));
+  let clientsCreated = 0;
+  let ordersCreated = 0;
+  let coursesCreated = 0;
+  let productsCreated = 0;
+
+  const grandTotal =
+    plan.newClients.length + plan.orders.length + plan.courses.length + plan.products.length;
+  let doneCount = 0;
+
+  // 1. Create new clients first so orders can reference real Firestore client IDs
+  for (const cand of plan.newClients) {
+    onProgress?.(
+      `Creando clientes (${clientsCreated + 1}/${plan.newClients.length})...`,
+      doneCount,
+      grandTotal
+    );
+    const created = await createClient(uid, {
+      rut: cand.rut,
+      fullName: cand.fullName,
+      phoneRaw: cand.phoneRaw,
+      email: cand.email,
+      notes: cand.notes || `Importado desde ${plan.fileName} (${cand.sheetName})`,
+      createdAtDate: cand.createdAtDate,
+      importBatchId: plan.batchId,
+    });
+    tempToRealClientId.set(cand.tempId, created.id);
+    clientsCreated++;
+    doneCount++;
+  }
+
+  // 2. Create work orders (linked OR explicitly unlinked with exact reason — NEVER "Cliente Importado")
+  for (const o of plan.orders) {
+    onProgress?.(
+      `Importando órdenes (${ordersCreated + 1}/${plan.orders.length})...`,
+      doneCount,
+      grandTotal
+    );
+    const resolvedClientId =
+      o.clientId || (o.clientTempId ? tempToRealClientId.get(o.clientTempId) || '' : '');
+    const candidateCode =
+      o.sourceOtCode && /^OT-\d{4,8}$/.test(o.sourceOtCode) ? o.sourceOtCode : undefined;
+    // Only reuse the original Excel OT code when it does not already exist in Firestore
+    const codeOverride =
+      candidateCode && !usedOrderCodes.has(candidateCode.toUpperCase()) ? candidateCode : undefined;
+    const created = await createWorkOrder(uid, {
+      clientId: resolvedClientId,
+      clientName: resolvedClientId ? o.clientName : '',
+      clientRut: o.clientRut,
+      clientPhone: o.clientPhone,
+      assignedStaffName: o.assignedStaffName || '',
+      serviceAxis: o.serviceAxis,
+      unlinkedReason: resolvedClientId ? '' : o.unlinkedReason || 'celda_vacia',
+      importBatchId: plan.batchId,
+      sourceSheet: o.sourceSheet,
+      sourceRow: o.sourceRow,
+      machineInfo: o.machineInfo,
+      entryDate: o.entryDate,
+      dueDate: o.dueDate,
+      status: o.status,
+      paymentMethod: o.paymentMethod,
+      deposit: o.deposit,
+      noticeDate: o.noticeDate || '',
+      deliveryDate: o.deliveryDate || '',
+      notes: o.notes,
+      items: o.items,
+      codeOverride,
+    });
+    usedOrderCodes.add(created.code.toUpperCase());
+    ordersCreated++;
+    doneCount++;
+  }
+
+  // 3. Create courses
+  for (const c of plan.courses) {
+    onProgress?.(
+      `Importando cursos (${coursesCreated + 1}/${plan.courses.length})...`,
+      doneCount,
+      grandTotal
+    );
+    await saveCourse(uid, {
+      title: c.title,
+      description: c.description,
+      schedule: c.schedule,
+      sessions: c.sessions,
+      maxSeats: c.maxSeats,
+      enrolledCount: 0,
+      price: c.price,
+      materialCost: c.materialCost,
+      imageKey: 'cursoBasico',
+      instructorId: '',
+      instructorName: c.instructorName,
+      status: 'Abierto',
+    });
+    coursesCreated++;
+    doneCount++;
+  }
+
+  // 4. Create products (including reused textiles + hygienization traceability)
+  for (const p of plan.products) {
+    onProgress?.(
+      `Importando productos (${productsCreated + 1}/${plan.products.length})...`,
+      doneCount,
+      grandTotal
+    );
+    await saveProduct(uid, {
+      sku: p.sku,
+      name: p.name,
+      line: p.line,
+      category: p.category,
+      description: p.description,
+      stock: p.stock,
+      unit: p.unit,
+      cost: p.cost,
+      price: p.price,
+      sizeOrMeasure: p.sizeOrMeasure,
+      imageKey: p.line === 'Ropa Reciclada' ? 'tiendaReciclada' : 'tiendaTelas',
+      active: true,
+      importBatchId: plan.batchId,
+      originSource: p.originSource,
+      cutDate: p.cutDate,
+      hygienization: p.hygienization,
+    });
+    productsCreated++;
+    doneCount++;
+  }
+  onProgress?.('Guardando resumen de auditoría...', grandTotal, grandTotal);
+
+  // 5. Persist auditable import batch summary & audit log entry
+  const nowISO = new Date().toISOString();
+  const batchDoc: ImportBatch = {
+    id: plan.batchId,
+    ownerId: uid,
+    fileName: clampStr(plan.fileName, 180),
+    importedAtISO: nowISO,
+    totalRows: safeNonNeg(plan.totalRows),
+    linkedCount: safeNonNeg(plan.linkedCount),
+    unlinkedCount: safeNonNeg(plan.unlinkedCount),
+    clientsCreated,
+    ordersCreated,
+    coursesCreated,
+    productsCreated,
+    reasonCounts: plan.reasonCounts,
+    sheetSummaries: plan.sheetSummaries.slice(0, 40),
+    issues: plan.issues.slice(0, 100),
+  };
+
+  try {
+    const b = writeBatch(db);
+    b.set(doc(db, 'importBatches', plan.batchId), {
+      ownerId: uid,
+      fileName: batchDoc.fileName,
+      importedAtISO: batchDoc.importedAtISO,
+      totalRows: batchDoc.totalRows,
+      linkedCount: batchDoc.linkedCount,
+      unlinkedCount: batchDoc.unlinkedCount,
+      clientsCreated: batchDoc.clientsCreated,
+      ordersCreated: batchDoc.ordersCreated,
+      coursesCreated: batchDoc.coursesCreated,
+      productsCreated: batchDoc.productsCreated,
+      reasonCounts: batchDoc.reasonCounts,
+      sheetSummaries: batchDoc.sheetSummaries,
+      issues: batchDoc.issues,
+      createdAt: serverTimestamp(),
+    });
+    const logId = generateShortId('log');
+    b.set(doc(db, 'auditLogs', logId), {
+      ownerId: uid,
+      action: 'xlsm_import',
+      entityType: 'workbook',
+      mode: 'import',
+      count: batchDoc.totalRows,
+      dependentCount: clientsCreated + ordersCreated + coursesCreated + productsCreated,
+      filterSummary: clampStr(`Archivo: ${plan.fileName}`, 300),
+      reason: clampStr(
+        `Asociadas: ${plan.linkedCount} | No asociadas: ${plan.unlinkedCount}`,
+        400
+      ),
+      idsPreview: [plan.batchId],
+      performedByEmail: clampStr(userEmail, 160),
+      createdAtISO: nowISO,
+      createdAt: serverTimestamp(),
+    });
+    await b.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `importBatches/${plan.batchId}`);
+  }
+
+  return batchDoc;
+}
+
+// --- Bulk Delete with Dependency Handling & Audit Log ---
+export async function bulkDeleteEntities(
+  uid: string,
+  params: {
+    entityType: AuditEntityType;
+    mode: 'selected' | 'all' | 'filtered';
+    ids: string[];
+    dependentOrderIds?: string[];
+    dependentModuleIds?: string[];
+    filterSummary: string;
+    reason: string;
+    userEmail: string;
+  }
+): Promise<{ deletedCount: number; dependentCount: number }> {
+  const uniqueIds = Array.from(new Set(params.ids.filter(Boolean)));
+  const depOrders = Array.from(new Set((params.dependentOrderIds || []).filter(Boolean)));
+  const depModules = Array.from(new Set((params.dependentModuleIds || []).filter(Boolean)));
+
+  const ops: { col: string; id: string }[] = [];
+  depOrders.forEach((id) => ops.push({ col: 'workOrders', id }));
+  depModules.forEach((id) => ops.push({ col: 'courseModules', id }));
+  uniqueIds.forEach((id) => ops.push({ col: params.entityType, id }));
+
+  // Chunk into safe Firestore batches (<= 250 writes each)
+  const chunkSize = 250;
+  try {
+    for (let i = 0; i < ops.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      ops.slice(i, i + chunkSize).forEach((op) => {
+        batch.delete(doc(db, op.col, op.id));
+      });
+      await batch.commit();
+    }
+
+    const logId = generateShortId('log');
+    await setDoc(doc(db, 'auditLogs', logId), {
+      ownerId: uid,
+      action: 'bulk_delete',
+      entityType: params.entityType,
+      mode: params.mode,
+      count: uniqueIds.length,
+      dependentCount: depOrders.length + depModules.length,
+      filterSummary: clampStr(params.filterSummary, 300),
+      reason: clampStr(params.reason || 'Eliminación por lotes solicitada por usuario', 400),
+      idsPreview: uniqueIds.slice(0, 50),
+      performedByEmail: clampStr(params.userEmail, 160),
+      createdAtISO: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+    });
+
+    return {
+      deletedCount: uniqueIds.length,
+      dependentCount: depOrders.length + depModules.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `bulkDelete/${params.entityType}`);
   }
 }

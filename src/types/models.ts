@@ -100,6 +100,70 @@ export interface CounterDoc {
   lastStaffNum?: number;
 }
 
+export type ServiceAxis =
+  | 'educacion'
+  | 'reparacion'
+  | 'maquinas'
+  | 'reutilizados';
+
+export const SERVICE_AXIS_LABELS: Record<ServiceAxis, string> = {
+  educacion: 'Educación y capacitación',
+  reparacion: 'Reparación textil',
+  maquinas: 'Servicio técnico de máquinas',
+  reutilizados: 'Productos textiles reutilizados',
+};
+
+export const SERVICE_AXIS_LIST: ServiceAxis[] = [
+  'reparacion',
+  'educacion',
+  'maquinas',
+  'reutilizados',
+];
+
+export type UnlinkReason =
+  | 'celda_vacia'
+  | 'columna_ausente'
+  | 'sin_coincidencia_maestro'
+  | 'ot_sin_vinculo'
+  | 'ambiguedad_duplicado'
+  | 'valor_generico_omitido';
+
+export const UNLINK_REASON_LABELS: Record<UnlinkReason, string> = {
+  celda_vacia: 'Celda de cliente vacía',
+  columna_ausente: 'Columna de cliente ausente',
+  sin_coincidencia_maestro: 'Sin coincidencia en maestro de clientes',
+  ot_sin_vinculo: 'OT sin vínculo de cliente',
+  ambiguedad_duplicado: 'Ambigüedad / posibles duplicados',
+  valor_generico_omitido: 'Valor genérico omitido (ej. "Cliente importado")',
+};
+
+export type TextileOriginSource =
+  | 'feria'
+  | 'ropa_americana'
+  | 'donacion'
+  | 'descarte_taller'
+  | 'nuevo';
+
+export const TEXTILE_ORIGIN_LABELS: Record<TextileOriginSource, string> = {
+  feria: 'Feria libre / local',
+  ropa_americana: 'Ropa americana',
+  donacion: 'Donación comunitaria',
+  descarte_taller: 'Retazo / descarte de taller',
+  nuevo: 'Insumo / tela nueva',
+};
+
+export interface HygienizationLog {
+  preCutDone: boolean;
+  focalizedClean: boolean;
+  neutralSoap: boolean;
+  whiteVinegar: boolean;
+  naturalHerbs: boolean;
+  sunDried: boolean;
+  steamIroned: boolean;
+  date?: string;
+  notes?: string;
+}
+
 export interface Client {
   id: string;
   ownerId: string;
@@ -113,6 +177,7 @@ export interface Client {
   email: string;
   createdAtDate: string;
   notes: string;
+  importBatchId?: string;
 }
 
 export interface StaffMember {
@@ -153,6 +218,12 @@ export interface WorkOrder {
   clientPhone: string;
   assignedStaffId?: string;
   assignedStaffName?: string;
+  serviceAxis?: ServiceAxis;
+  unlinkedReason?: UnlinkReason | '';
+  importBatchId?: string;
+  sourceSheet?: string;
+  sourceRow?: number;
+  machineInfo?: string;
   entryDate: string;
   dueDate: string;
   status: OrderStatus;
@@ -243,6 +314,10 @@ export interface Product {
   sizeOrMeasure: string;
   imageKey: string;
   active: boolean;
+  importBatchId?: string;
+  originSource?: TextileOriginSource;
+  cutDate?: string;
+  hygienization?: HygienizationLog;
 }
 
 export interface Sale {
@@ -264,6 +339,59 @@ export interface Sale {
   sellerName?: string;
   saleDate: string;
   notes: string;
+}
+
+export interface ImportSheetSummary {
+  sheetName: string;
+  detectedType: 'clientes' | 'ordenes' | 'prendas' | 'cursos' | 'productos' | 'maquinas' | 'desconocida';
+  headerRow: number;
+  totalRows: number;
+  linkedRows: number;
+  unlinkedRows: number;
+  mergedCellsExpanded: number;
+}
+
+export interface ImportIssue {
+  sheetName: string;
+  rowNumber: number;
+  otCode: string;
+  reason: UnlinkReason;
+  detail: string;
+  rawSnippet: string;
+}
+
+export interface ImportBatch {
+  id: string;
+  ownerId: string;
+  fileName: string;
+  importedAtISO: string;
+  totalRows: number;
+  linkedCount: number;
+  unlinkedCount: number;
+  clientsCreated: number;
+  ordersCreated: number;
+  coursesCreated: number;
+  productsCreated: number;
+  reasonCounts: Record<string, number>;
+  sheetSummaries: ImportSheetSummary[];
+  issues: ImportIssue[];
+}
+
+export type AuditEntityType = 'clients' | 'workOrders' | 'products' | 'courses' | 'enrollments';
+
+export interface AuditLogEntry {
+  id: string;
+  ownerId: string;
+  action: 'bulk_delete' | 'xlsm_import';
+  entityType: AuditEntityType | 'workbook';
+  mode: 'selected' | 'all' | 'filtered' | 'import';
+  count: number;
+  dependentCount: number;
+  filterSummary: string;
+  reason: string;
+  idsPreview: string[];
+  performedByEmail: string;
+  createdAtISO: string;
 }
 
 export type AppSection = 'panel' | 'taller' | 'cursos' | 'tienda' | 'equipo';

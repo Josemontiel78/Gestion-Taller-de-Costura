@@ -21,6 +21,7 @@ import {
   validateRUT,
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { BulkDeleteBar, BulkDeletePreview } from './BulkDeleteBar';
 
 interface Props {
   clients: Client[];
@@ -49,6 +50,7 @@ interface Props {
     }
   ) => Promise<void>;
   onDeleteClient: (id: string) => Promise<void>;
+  onBulkDeleteClients: (preview: BulkDeletePreview, reason: string) => Promise<void>;
   onMergeClients: (source: Client, target: Client) => Promise<void>;
 }
 
@@ -62,8 +64,10 @@ export const ClientsTab: React.FC<Props> = ({
   onCreateClient,
   onUpdateClient,
   onDeleteClient,
+  onBulkDeleteClients,
   onMergeClients,
 }) => {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Client | null>(null);
@@ -278,12 +282,59 @@ export const ClientsTab: React.FC<Props> = ({
         </button>
       </div>
 
+      <BulkDeleteBar
+        entityLabel="cliente(s)"
+        entityType="clients"
+        totalCount={clients.length}
+        visibleCount={filtered.length}
+        selectedCount={selectedIds.length}
+        onSelectAllVisible={() => setSelectedIds(filtered.map((c) => c.id))}
+        onClearSelection={() => setSelectedIds([])}
+        buildPreview={(mode) => {
+          const targets =
+            mode === 'all'
+              ? clients
+              : mode === 'filtered'
+              ? filtered
+              : clients.filter((c) => selectedIds.includes(c.id));
+          const targetIds = targets.map((c) => c.id);
+          const targetSet = new Set(targetIds);
+          const depOrders = workOrders.filter((o) => targetSet.has(o.clientId)).map((o) => o.id);
+          return {
+            mode,
+            targetCount: targetIds.length,
+            dependentCount: depOrders.length,
+            dependentLabel: 'orden(es) de trabajo asociadas',
+            filterSummary:
+              mode === 'all'
+                ? 'Todos los clientes'
+                : mode === 'filtered'
+                ? `Filtro actual: "${search || 'todos'}"`
+                : `${targetIds.length} seleccionado(s) manualmente`,
+            ids: targetIds,
+            dependentIds: depOrders,
+          };
+        }}
+        onExecute={onBulkDeleteClients}
+      />
+
       {/* Table */}
       <div className="bg-white border border-[#E5E2DC] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#E5E2DC] bg-[#F8F7F4] text-xs font-medium text-[#5B616E]">
+                <th className="py-3 px-3 w-9">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && selectedIds.length === filtered.length}
+                    onChange={(e) =>
+                      setSelectedIds(e.target.checked ? filtered.map((c) => c.id) : [])
+                    }
+                    aria-label="Seleccionar todos los clientes visibles"
+                    className="rounded border-[#C8C3B8]"
+                  />
+                </th>
                 <th className="py-3 px-4">ID</th>
                 <th className="py-3 px-4">Cliente</th>
                 <th className="py-3 px-4">RUT</th>
@@ -297,7 +348,7 @@ export const ClientsTab: React.FC<Props> = ({
             <tbody className="divide-y divide-[#F0EDE7] text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-[#5B616E]">
+                  <td colSpan={9} className="py-10 text-center text-[#5B616E]">
                     {clients.length === 0
                       ? 'Aún no hay clientes registrados. Crea el primero o importa tu planilla.'
                       : 'No se encontraron clientes con ese criterio.'}
@@ -306,8 +357,27 @@ export const ClientsTab: React.FC<Props> = ({
               ) : (
                 filtered.map((client) => {
                   const totalOt = orderCountMap[client.id] || 0;
+                  const checked = selectedIds.includes(client.id);
                   return (
-                    <tr key={client.id} className="hover:bg-[#F8F7F4]/60 transition-colors">
+                    <tr
+                      key={client.id}
+                      className={`hover:bg-[#F8F7F4]/60 transition-colors ${checked ? 'bg-[#F8F7F4]' : ''}`}
+                    >
+                      <td className="py-3 px-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedIds((prev) =>
+                              e.target.checked
+                                ? [...prev, client.id]
+                                : prev.filter((id) => id !== client.id)
+                            )
+                          }
+                          aria-label={`Seleccionar ${client.fullName}`}
+                          className="rounded border-[#C8C3B8]"
+                        />
+                      </td>
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#1F364D] whitespace-nowrap">
                         {client.code}
                       </td>

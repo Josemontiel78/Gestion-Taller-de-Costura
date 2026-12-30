@@ -32,6 +32,7 @@
         "email": { "type": "string", "maxLength": 160 },
         "createdAtDate": { "type": "string", "maxLength": 20 },
         "notes": { "type": "string", "maxLength": 1200 },
+        "importBatchId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -64,12 +65,18 @@
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "maxLength": 32, "pattern": "^OT-[0-9]{4,8}$" },
-        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128 },
         "clientName": { "type": "string", "maxLength": 140 },
         "clientRut": { "type": "string", "maxLength": 20 },
         "clientPhone": { "type": "string", "maxLength": 24 },
         "assignedStaffId": { "type": "string", "maxLength": 128 },
         "assignedStaffName": { "type": "string", "maxLength": 140 },
+        "serviceAxis": { "type": "string", "enum": ["educacion", "reparacion", "maquinas", "reutilizados"] },
+        "unlinkedReason": { "type": "string", "maxLength": 60 },
+        "importBatchId": { "type": "string", "maxLength": 128 },
+        "sourceSheet": { "type": "string", "maxLength": 120 },
+        "sourceRow": { "type": "number" },
+        "machineInfo": { "type": "string", "maxLength": 200 },
         "entryDate": { "type": "string", "maxLength": 20 },
         "dueDate": { "type": "string", "maxLength": 20 },
         "status": {
@@ -202,6 +209,10 @@
         "sizeOrMeasure": { "type": "string", "maxLength": 60 },
         "imageKey": { "type": "string", "maxLength": 60 },
         "active": { "type": "boolean" },
+        "importBatchId": { "type": "string", "maxLength": 128 },
+        "originSource": { "type": "string", "enum": ["feria", "ropa_americana", "donacion", "descarte_taller", "nuevo"] },
+        "cutDate": { "type": "string", "maxLength": 20 },
+        "hygienization": { "type": "object", "description": "Registro de corte previo e higienización natural focalizada." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -233,6 +244,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "code", "productId", "productName", "line", "quantity", "unitPrice", "unitCost", "totalAmount", "totalCost", "paymentMethod", "clientName", "clientPhone", "saleDate", "notes", "createdAt", "updatedAt"]
+    },
+    "ImportBatch": {
+      "title": "Lote de Importación .xlsm",
+      "description": "Resumen auditable de cada importación integral multi-hoja (asociadas, no asociadas y motivos).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "importedAtISO": { "type": "string", "maxLength": 40 },
+        "totalRows": { "type": "number" },
+        "linkedCount": { "type": "number" },
+        "unlinkedCount": { "type": "number" },
+        "clientsCreated": { "type": "number" },
+        "ordersCreated": { "type": "number" },
+        "coursesCreated": { "type": "number" },
+        "productsCreated": { "type": "number" },
+        "reasonCounts": { "type": "object" },
+        "sheetSummaries": { "type": "array" },
+        "issues": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "fileName", "importedAtISO", "totalRows", "linkedCount", "unlinkedCount", "clientsCreated", "ordersCreated", "coursesCreated", "productsCreated", "reasonCounts", "sheetSummaries", "issues", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Registro de Auditoría",
+      "description": "Bitácora de operaciones de eliminación por lotes e importaciones masivas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["bulk_delete", "xlsm_import"] },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "enum": ["selected", "all", "filtered", "import"] },
+        "count": { "type": "number" },
+        "dependentCount": { "type": "number" },
+        "filterSummary": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "idsPreview": { "type": "array" },
+        "performedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAtISO": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "action", "entityType", "mode", "count", "dependentCount", "filterSummary", "reason", "idsPreview", "performedByEmail", "createdAtISO", "createdAt"]
     }
   },
   "firestore": {
@@ -275,6 +328,14 @@
     "/sales/{saleId}": {
       "schema": { "$ref": "#/entities/Sale" },
       "description": "Registro de ventas directas de tienda."
+    },
+    "/importBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/ImportBatch" },
+      "description": "Resúmenes auditables de importaciones integrales .xlsm."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Log de auditoría para borrados por lotes e importaciones."
     }
   }
 }

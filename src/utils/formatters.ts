@@ -76,6 +76,16 @@ export function normalizeDateInput(raw: string | undefined | null): string {
     if (year < 2000) return '';
     return `${year}-${month}-${day}`;
   }
+  // DD/MM/YY or DD-MM-YY (Excel 2-digit year fallback)
+  const dmy2 = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
+  if (dmy2) {
+    const dayNum = Number(dmy2[1]);
+    const monthNum = Number(dmy2[2]);
+    const year = 2000 + Number(dmy2[3]);
+    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+      return `${year}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    }
+  }
   return '';
 }
 

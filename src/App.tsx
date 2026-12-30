@@ -19,6 +19,8 @@ import {
   parseFriendlyFirestoreError,
 } from './lib/firebase';
 import {
+  bulkDeleteEntities,
+  commitIntegralImportPlan,
   createClient,
   createEnrollment,
   createWorkOrder,
@@ -45,10 +47,12 @@ import {
 } from './lib/dataService';
 import {
   AppSection,
+  AuditLogEntry,
   Client,
   Course,
   CourseModule,
   Enrollment,
+  ImportBatch,
   PaymentMethod,
   Product,
   Sale,
@@ -56,9 +60,10 @@ import {
   StaffMember,
   TallerTab,
   WorkOrder,
-  WorkOrderItem,
 } from './types/models';
-import { ASSETS, cleanRUT, normalizeName, normalizePhone } from './utils/formatters';
+import { ASSETS } from './utils/formatters';
+import { XlsmImportPlan } from './utils/xlsmImporter';
+import { BulkDeletePreview } from './components/BulkDeleteBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingAuth } from './components/LandingAuth';
 import { DashboardView } from './components/DashboardView';
@@ -151,6 +156,8 @@ function BastaLuApp() {
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
 
   // Modals
   const [otModalOpen, setOtModalOpen] = useState(false);
@@ -210,6 +217,8 @@ function BastaLuApp() {
         setEnrollments(data.enrollments);
         setProducts(data.products);
         setSales(data.sales);
+        setImportBatches(data.importBatches);
+        setAuditLogs(data.auditLogs);
         lastSyncTimestampRef.current = Date.now();
         const now = new Date();
         setLastSyncedAt(
@@ -306,6 +315,8 @@ function BastaLuApp() {
     setEnrollments([]);
     setProducts([]);
     setSales([]);
+    setImportBatches([]);
+    setAuditLogs([]);
   };
 
   const handleNavigate = (next: AppSection, tab?: TallerTab) => {
@@ -507,89 +518,73 @@ function BastaLuApp() {
     showToast('Servicio eliminado.');
   };
 
-  // --- Import CSV/Excel (.xlsm / .xlsx / .xls / .csv) ---
-  const handleImportClients = async (
-    rows: { rut: string; fullName: string; phoneRaw: string; email: string; notes: string; createdAtDate: string }[]
-  ): Promise<number> => {
-    if (!user) return 0;
-    let added = 0;
-    const current = [...clients];
-    for (const r of rows) {
-      const normName = normalizeName(r.fullName);
-      const normPhone = normalizePhone(r.phoneRaw);
-      const normRut = cleanRUT(r.rut);
-      const dup = current.some(
-        (c) =>
-          (normRut && cleanRUT(c.rut || '') === normRut) ||
-          c.normalizedName === normName ||
-          (normPhone.valid && c.phone && c.phone === normPhone.normalized)
+  // --- Integral Multi-Sheet .xlsm Import & Audit ---
+  const handleCommitIntegralImport = async (
+    plan: XlsmImportPlan,
+    onProgress?: (label: string, current: number, total: number) => void
+  ): Promise<ImportBatch> => {
+    if (!user) throw new Error('Sesión no iniciada');
+    try {
+      const batch = await commitIntegralImportPlan(
+        user.uid,
+        plan,
+        user.email || '',
+        workOrders.map((o) => o.code),
+        onProgress
       );
-      if (dup) continue;
-      const created = await createClient(user.uid, r);
-      current.push(created);
-      added++;
+      await refreshData(user.uid, { silent: true });
+      showToast(
+        `Importación completada: ${batch.ordersCreated} OT, ${batch.clientsCreated} clientes (${batch.unlinkedCount} sin asociar).`
+      );
+      return batch;
+    } catch (err) {
+      showToast(parseFriendlyFirestoreError(err));
+      throw err;
     }
-    await refreshData(user.uid);
-    return added;
   };
 
-  const handleImportOrders = async (
-    rows: {
-      clientName: string;
-      clientRut: string;
-      clientPhone: string;
-      entryDate: string;
-      dueDate: string;
-      status: WorkOrder['status'];
-      paymentMethod: WorkOrder['paymentMethod'];
-      deposit: number;
-      notes: string;
-      item: WorkOrderItem;
-    }[]
-  ): Promise<number> => {
-    if (!user) return 0;
-    const currentClients = [...clients];
-    let added = 0;
-    for (const r of rows) {
-      const normName = normalizeName(r.clientName);
-      const normPhone = normalizePhone(r.clientPhone);
-      const normRut = cleanRUT(r.clientRut);
-      let client = currentClients.find(
-        (c) =>
-          (normRut && cleanRUT(c.rut || '') === normRut) ||
-          c.normalizedName === normName ||
-          (normPhone.valid && c.phone && c.phone === normPhone.normalized)
-      );
-      if (!client) {
-        client = await createClient(user.uid, {
-          rut: r.clientRut,
-          fullName: r.clientName,
-          phoneRaw: r.clientPhone,
-          email: '',
-          notes: 'Creado desde importación Excel/CSV',
-          createdAtDate: r.entryDate,
-        });
-        currentClients.push(client);
-      }
-      await createWorkOrder(user.uid, {
-        clientId: client.id,
-        clientName: client.fullName,
-        clientRut: client.rut || r.clientRut || '',
-        clientPhone: client.phone,
-        entryDate: r.entryDate,
-        dueDate: r.dueDate,
-        status: r.status,
-        paymentMethod: r.paymentMethod,
-        deposit: r.deposit,
-        noticeDate: '',
-        deliveryDate: '',
-        notes: r.notes,
-        items: [r.item],
+  // --- Bulk Delete with Dependency Handling & Audit Log ---
+  const handleBulkDeleteClients = async (preview: BulkDeletePreview, reason: string) => {
+    if (!user) return;
+    try {
+      const res = await bulkDeleteEntities(user.uid, {
+        entityType: 'clients',
+        mode: preview.mode,
+        ids: preview.ids,
+        dependentOrderIds: preview.dependentIds || [],
+        filterSummary: preview.filterSummary,
+        reason,
+        userEmail: user.email || '',
       });
-      added++;
+      await refreshData(user.uid, { silent: true });
+      showToast(
+        res.dependentCount > 0
+          ? `Eliminados ${res.deletedCount} clientes y ${res.dependentCount} OT relacionadas.`
+          : `Eliminados ${res.deletedCount} clientes.`
+      );
+    } catch (err) {
+      showToast(parseFriendlyFirestoreError(err));
+      throw err;
     }
-    await refreshData(user.uid);
-    return added;
+  };
+
+  const handleBulkDeleteOrders = async (preview: BulkDeletePreview, reason: string) => {
+    if (!user) return;
+    try {
+      const res = await bulkDeleteEntities(user.uid, {
+        entityType: 'workOrders',
+        mode: preview.mode,
+        ids: preview.ids,
+        filterSummary: preview.filterSummary,
+        reason,
+        userEmail: user.email || '',
+      });
+      await refreshData(user.uid, { silent: true });
+      showToast(`Eliminadas ${res.deletedCount} órdenes de trabajo.`);
+    } catch (err) {
+      showToast(parseFriendlyFirestoreError(err));
+      throw err;
+    }
   };
 
   // --- Courses ---
@@ -1085,6 +1080,7 @@ function BastaLuApp() {
                 enrollments={enrollments}
                 products={products}
                 sales={sales}
+                importBatches={importBatches}
                 seeding={seeding}
                 heroImage={activeTheme.heroImage}
                 onSeedDemo={handleSeedDemo}
@@ -1115,7 +1111,10 @@ function BastaLuApp() {
                 onChangeTab={setTallerTab}
                 clients={clients}
                 workOrders={workOrders}
+                products={products}
                 serviceCatalog={serviceCatalog}
+                importBatches={importBatches}
+                auditLogs={auditLogs}
                 autoEditClientId={autoEditClientId}
                 autoOpenNewClient={autoOpenNewClient}
                 onClearAutoEditClient={() => setAutoEditClientId(null)}
@@ -1129,6 +1128,7 @@ function BastaLuApp() {
                   setOtModalOpen(true);
                 }}
                 onDeleteOrder={handleDeleteOrder}
+                onBulkDeleteOrders={handleBulkDeleteOrders}
                 onOpenWhatsApp={(order, tpl) => {
                   setWaTemplate(tpl || 'recepcion');
                   setWaOrder(order);
@@ -1136,11 +1136,11 @@ function BastaLuApp() {
                 onCreateClient={handleCreateClient}
                 onUpdateClient={handleUpdateClient}
                 onDeleteClient={handleDeleteClient}
+                onBulkDeleteClients={handleBulkDeleteClients}
                 onMergeClients={handleMergeClients}
                 onSaveServiceItem={handleSaveServiceItem}
                 onDeleteServiceItem={handleDeleteServiceItem}
-                onImportClients={handleImportClients}
-                onImportOrders={handleImportOrders}
+                onCommitIntegralImport={handleCommitIntegralImport}
               />
             )}
 

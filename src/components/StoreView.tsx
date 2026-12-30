@@ -1,6 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { MessageCircle, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
-import { PAYMENT_METHODS, PaymentMethod, Product, ProductLine, Sale, StaffMember } from '../types/models';
+import {
+  HygienizationLog,
+  PAYMENT_METHODS,
+  PaymentMethod,
+  Product,
+  ProductLine,
+  Sale,
+  StaffMember,
+  TEXTILE_ORIGIN_LABELS,
+  TextileOriginSource,
+} from '../types/models';
 import { formatCLP, formatDateCL, getImageByKey } from '../utils/formatters';
 import { buildWhatsAppUrl, generateSaleMessage } from '../utils/whatsapp';
 import { ImageWithFallback } from './ImageWithFallback';
@@ -50,6 +60,19 @@ export const StoreView: React.FC<Props> = ({
   const [price, setPrice] = useState(0);
   const [sizeOrMeasure, setSizeOrMeasure] = useState('');
   const [imageKey, setImageKey] = useState('tiendaTelas');
+  const [originSource, setOriginSource] = useState<TextileOriginSource>('nuevo');
+  const [cutDate, setCutDate] = useState('');
+  const [hyg, setHyg] = useState<HygienizationLog>({
+    preCutDone: false,
+    focalizedClean: false,
+    neutralSoap: false,
+    whiteVinegar: false,
+    naturalHerbs: false,
+    sunDried: false,
+    steamIroned: false,
+    date: '',
+    notes: '',
+  });
 
   const [saleTarget, setSaleTarget] = useState<Product | null>(null);
   const [saleQty, setSaleQty] = useState(1);
@@ -81,6 +104,19 @@ export const StoreView: React.FC<Props> = ({
     setPrice(0);
     setSizeOrMeasure('');
     setImageKey('tiendaTelas');
+    setOriginSource('nuevo');
+    setCutDate('');
+    setHyg({
+      preCutDone: false,
+      focalizedClean: false,
+      neutralSoap: false,
+      whiteVinegar: false,
+      naturalHerbs: false,
+      sunDried: false,
+      steamIroned: false,
+      date: '',
+      notes: '',
+    });
     setProductModalOpen(true);
   };
 
@@ -97,6 +133,21 @@ export const StoreView: React.FC<Props> = ({
     setPrice(p.price);
     setSizeOrMeasure(p.sizeOrMeasure);
     setImageKey(p.imageKey);
+    setOriginSource(p.originSource || (p.line === 'Ropa Reciclada' ? 'feria' : 'nuevo'));
+    setCutDate(p.cutDate || '');
+    setHyg(
+      p.hygienization || {
+        preCutDone: false,
+        focalizedClean: false,
+        neutralSoap: false,
+        whiteVinegar: false,
+        naturalHerbs: false,
+        sunDried: false,
+        steamIroned: false,
+        date: '',
+        notes: '',
+      }
+    );
     setProductModalOpen(true);
   };
 
@@ -119,6 +170,9 @@ export const StoreView: React.FC<Props> = ({
         sizeOrMeasure: sizeOrMeasure.trim(),
         imageKey: line === 'Ropa Reciclada' ? 'tiendaReciclada' : imageKey,
         active: true,
+        originSource,
+        cutDate,
+        hygienization: line === 'Ropa Reciclada' ? hyg : undefined,
       });
       setProductModalOpen(false);
     } finally {
@@ -238,9 +292,15 @@ export const StoreView: React.FC<Props> = ({
                   <h3 className="font-display text-lg font-medium text-[#1C1F26] leading-snug mb-1">
                     {p.name}
                   </h3>
-                  <p className="text-xs text-[#5B616E] line-clamp-2 mb-4 flex-1">
+                  <p className="text-xs text-[#5B616E] line-clamp-2 mb-3 flex-1">
                     {p.description || p.sizeOrMeasure || p.category}
                   </p>
+                  {p.line === 'Ropa Reciclada' && (p.originSource || p.hygienization?.focalizedClean) && (
+                    <p className="text-[11px] text-[#067647] bg-[#ECFDF3] border border-[#ABEFC6] rounded-md px-2 py-1 mb-3">
+                      {p.originSource ? TEXTILE_ORIGIN_LABELS[p.originSource] : 'Reutilizado'}
+                      {p.hygienization?.focalizedClean ? ' · Higienización natural ✓' : ''}
+                    </p>
+                  )}
 
                   <div className="flex items-baseline justify-between pt-3 border-t border-[#F0EDE7] mb-4 tabular-nums">
                     <div>
@@ -425,6 +485,67 @@ export const StoreView: React.FC<Props> = ({
                 <label className="block text-xs font-medium text-[#5B616E] mb-1">Descripción</label>
                 <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg" />
               </div>
+
+              {line === 'Ropa Reciclada' && (
+                <div className="p-3.5 rounded-xl bg-[#ECFDF3]/60 border border-[#ABEFC6] space-y-3">
+                  <p className="text-xs font-semibold text-[#067647]">
+                    Trazabilidad circular e higienización natural focalizada
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#5B616E] mb-1">
+                        Origen de la prenda
+                      </label>
+                      <select
+                        value={originSource}
+                        onChange={(e) => setOriginSource(e.target.value as TextileOriginSource)}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E5E2DC] rounded-lg"
+                      >
+                        {(Object.keys(TEXTILE_ORIGIN_LABELS) as TextileOriginSource[]).map((k) => (
+                          <option key={k} value={k}>{TEXTILE_ORIGIN_LABELS[k]}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#5B616E] mb-1">
+                        Fecha de corte previo
+                      </label>
+                      <input
+                        type="date"
+                        value={cutDate}
+                        onChange={(e) => setCutDate(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E5E2DC] rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] text-[#1C1F26]">
+                    {(
+                      [
+                        ['preCutDone', 'Corte previo'],
+                        ['focalizedClean', 'Limpieza focalizada'],
+                        ['neutralSoap', 'Jabón neutro'],
+                        ['whiteVinegar', 'Vinagre blanco'],
+                        ['naturalHerbs', 'Hierbas naturales'],
+                        ['sunDried', 'Secado al sol'],
+                        ['steamIroned', 'Plancha a vapor'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={hyg[key]}
+                          onChange={(e) =>
+                            setHyg((prev) => ({ ...prev, [key]: e.target.checked }))
+                          }
+                          className="rounded border-[#ABEFC6]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setProductModalOpen(false)} className="px-4 py-2 text-sm font-medium bg-[#F8F7F4] border border-[#E5E2DC] rounded-lg">Cancelar</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 text-sm font-medium text-white bg-[#1F364D] rounded-lg disabled:opacity-60">

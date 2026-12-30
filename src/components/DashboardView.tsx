@@ -19,11 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import { ImageWithFallback } from './ImageWithFallback';
+import { DashboardCharts } from './DashboardCharts';
 import {
   AppSection,
   Client,
   Course,
   Enrollment,
+  ImportBatch,
   ORDER_STATUSES,
   OrderStatus,
   Product,
@@ -49,6 +51,7 @@ interface Props {
   enrollments: Enrollment[];
   products: Product[];
   sales: Sale[];
+  importBatches: ImportBatch[];
   seeding: boolean;
   heroImage: string;
   onSeedDemo: () => void;
@@ -80,6 +83,7 @@ export const DashboardView: React.FC<Props> = ({
   enrollments,
   products,
   sales,
+  importBatches,
   seeding,
   heroImage,
   onSeedDemo,
@@ -486,6 +490,16 @@ export const DashboardView: React.FC<Props> = ({
           </p>
         </div>
       </div>
+
+      {/* Gráficos del Dashboard: 4 ejes, evolución temporal, importación y economía circular */}
+      <DashboardCharts
+        workOrders={workOrders}
+        courses={courses}
+        enrollments={enrollments}
+        products={products}
+        sales={sales}
+        importBatches={importBatches}
+      />
 
       {/* Interactive Status Breakdown (Estado de cada ítem) */}
       <section className="bg-white border border-[#E5E2DC] rounded-xl p-6 space-y-4">

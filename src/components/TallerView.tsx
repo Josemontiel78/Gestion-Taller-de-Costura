@@ -8,13 +8,20 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  AuditLogEntry,
   Client,
+  ImportBatch,
   ORDER_STATUSES,
   OrderStatus,
+  Product,
+  SERVICE_AXIS_LABELS,
+  SERVICE_AXIS_LIST,
+  ServiceAxis,
   ServiceCatalogItem,
   TallerTab,
+  UNLINK_REASON_LABELS,
+  UnlinkReason,
   WorkOrder,
-  WorkOrderItem,
 } from '../types/models';
 import {
   cleanRUT,
@@ -23,9 +30,11 @@ import {
   getDueUrgency,
   normalizePhone,
 } from '../utils/formatters';
+import { XlsmImportPlan } from '../utils/xlsmImporter';
 import { ClientsTab } from './ClientsTab';
 import { ServiceCatalogTab } from './ServiceCatalogTab';
 import { ImportExportTab } from './ImportExportTab';
+import { BulkDeleteBar, BulkDeletePreview } from './BulkDeleteBar';
 import { parseFriendlyFirestoreError } from '../lib/firebase';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -34,7 +43,10 @@ interface Props {
   onChangeTab: (tab: TallerTab) => void;
   clients: Client[];
   workOrders: WorkOrder[];
+  products: Product[];
   serviceCatalog: ServiceCatalogItem[];
+  importBatches: ImportBatch[];
+  auditLogs: AuditLogEntry[];
   autoEditClientId: string | null;
   autoOpenNewClient?: boolean;
   onClearAutoEditClient: () => void;
@@ -42,6 +54,7 @@ interface Props {
   onNewOrder: () => void;
   onEditOrder: (order: WorkOrder) => void;
   onDeleteOrder: (id: string) => Promise<void>;
+  onBulkDeleteOrders: (preview: BulkDeletePreview, reason: string) => Promise<void>;
   onOpenWhatsApp: (order: WorkOrder, template?: 'recepcion' | 'lista' | 'recordatorio') => void;
   onCreateClient: (input: {
     rut: string;
@@ -63,28 +76,16 @@ interface Props {
     }
   ) => Promise<void>;
   onDeleteClient: (id: string) => Promise<void>;
+  onBulkDeleteClients: (preview: BulkDeletePreview, reason: string) => Promise<void>;
   onMergeClients: (source: Client, target: Client) => Promise<void>;
   onSaveServiceItem: (
     item: Omit<ServiceCatalogItem, 'id' | 'ownerId'> & { id?: string }
   ) => Promise<void>;
   onDeleteServiceItem: (id: string) => Promise<void>;
-  onImportClients: (
-    rows: { rut: string; fullName: string; phoneRaw: string; email: string; notes: string; createdAtDate: string }[]
-  ) => Promise<number>;
-  onImportOrders: (
-    rows: {
-      clientName: string;
-      clientRut: string;
-      clientPhone: string;
-      entryDate: string;
-      dueDate: string;
-      status: WorkOrder['status'];
-      paymentMethod: WorkOrder['paymentMethod'];
-      deposit: number;
-      notes: string;
-      item: WorkOrderItem;
-    }[]
-  ) => Promise<number>;
+  onCommitIntegralImport: (
+    plan: XlsmImportPlan,
+    onProgress?: (label: string, current: number, total: number) => void
+  ) => Promise<ImportBatch>;
 }
 
 const TABS: { id: TallerTab; label: string }[] = [
@@ -99,7 +100,10 @@ export const TallerView: React.FC<Props> = ({
   onChangeTab,
   clients,
   workOrders,
+  products,
   serviceCatalog,
+  importBatches,
+  auditLogs,
   autoEditClientId,
   autoOpenNewClient,
   onClearAutoEditClient,
@@ -107,18 +111,22 @@ export const TallerView: React.FC<Props> = ({
   onNewOrder,
   onEditOrder,
   onDeleteOrder,
+  onBulkDeleteOrders,
   onOpenWhatsApp,
   onCreateClient,
   onUpdateClient,
   onDeleteClient,
+  onBulkDeleteClients,
   onMergeClients,
   onSaveServiceItem,
   onDeleteServiceItem,
-  onImportClients,
-  onImportOrders,
+  onCommitIntegralImport,
 }) => {
   const [orderSearch, setOrderSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Todas' | OrderStatus>('Todas');
+  const [axisFilter, setAxisFilter] = useState<'Todos' | ServiceAxis | 'sin_asociar'>('Todos');
+  const [batchFilter, setBatchFilter] = useState<string>('Todos');
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<WorkOrder | null>(null);
   const [deleteOrderLoading, setDeleteOrderLoading] = useState(false);
   const [deleteOrderError, setDeleteOrderError] = useState<string | null>(null);
@@ -136,9 +144,18 @@ export const TallerView: React.FC<Props> = ({
     const qRut = cleanRUT(orderSearch);
     return workOrders.filter((o) => {
       if (statusFilter !== 'Todas' && o.status !== statusFilter) return false;
+      if (axisFilter === 'sin_asociar' && o.clientId && !o.unlinkedReason) return false;
+      if (
+        axisFilter !== 'Todos' &&
+        axisFilter !== 'sin_asociar' &&
+        (o.serviceAxis || 'reparacion') !== axisFilter
+      ) {
+        return false;
+      }
+      if (batchFilter !== 'Todos' && (o.importBatchId || '') !== batchFilter) return false;
       if (!q) return true;
       const liveClient = clientMap[o.clientId];
-      const name = (liveClient?.fullName || o.clientName).toLowerCase();
+      const name = (liveClient?.fullName || o.clientName || '').toLowerCase();
       const rutClean = cleanRUT(liveClient?.rut || o.clientRut || '');
       return (
         o.code.toLowerCase().includes(q) ||
@@ -153,7 +170,7 @@ export const TallerView: React.FC<Props> = ({
         )
       );
     });
-  }, [workOrders, orderSearch, statusFilter, clientMap]);
+  }, [workOrders, orderSearch, statusFilter, axisFilter, batchFilter, clientMap]);
 
   return (
     <div className="space-y-6">
@@ -212,27 +229,97 @@ export const TallerView: React.FC<Props> = ({
               />
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'Todas' | OrderStatus)}
                 className="px-3 py-2 text-xs font-medium bg-white border border-[#E5E2DC] rounded-lg text-[#1C1F26]"
               >
-                <option value="Todas">Todos los estados ({workOrders.length})</option>
+                <option value="Todas">Estado: Todos ({workOrders.length})</option>
                 {ORDER_STATUSES.map((st) => (
                   <option key={st} value={st}>
                     {st} ({workOrders.filter((o) => o.status === st).length})
                   </option>
                 ))}
               </select>
+
+              <select
+                value={axisFilter}
+                onChange={(e) => setAxisFilter(e.target.value as 'Todos' | ServiceAxis | 'sin_asociar')}
+                className="px-3 py-2 text-xs font-medium bg-white border border-[#E5E2DC] rounded-lg text-[#1C1F26]"
+              >
+                <option value="Todos">Eje: Todos</option>
+                {SERVICE_AXIS_LIST.map((ax) => (
+                  <option key={ax} value={ax}>{SERVICE_AXIS_LABELS[ax]}</option>
+                ))}
+                <option value="sin_asociar">Solo sin cliente asociado</option>
+              </select>
+
+              {importBatches.length > 0 && (
+                <select
+                  value={batchFilter}
+                  onChange={(e) => setBatchFilter(e.target.value)}
+                  className="px-3 py-2 text-xs font-medium bg-white border border-[#E5E2DC] rounded-lg text-[#1C1F26]"
+                >
+                  <option value="Todos">Lote: Todos</option>
+                  {importBatches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.fileName} ({b.ordersCreated})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
+
+          <BulkDeleteBar
+            entityLabel="orden(es)"
+            entityType="workOrders"
+            totalCount={workOrders.length}
+            visibleCount={filteredOrders.length}
+            selectedCount={selectedOrderIds.length}
+            onSelectAllVisible={() => setSelectedOrderIds(filteredOrders.map((o) => o.id))}
+            onClearSelection={() => setSelectedOrderIds([])}
+            buildPreview={(mode) => {
+              const targets =
+                mode === 'all'
+                  ? workOrders
+                  : mode === 'filtered'
+                  ? filteredOrders
+                  : workOrders.filter((o) => selectedOrderIds.includes(o.id));
+              return {
+                mode,
+                targetCount: targets.length,
+                dependentCount: targets.reduce((acc, o) => acc + o.items.length, 0),
+                dependentLabel: 'ítem(s)/prendas incluidas',
+                filterSummary:
+                  mode === 'all'
+                    ? 'Todas las órdenes de trabajo'
+                    : mode === 'filtered'
+                    ? `Filtro: estado=${statusFilter}, eje=${axisFilter}, lote=${batchFilter}`
+                    : `${targets.length} orden(es) seleccionada(s)`,
+                ids: targets.map((o) => o.id),
+              };
+            }}
+            onExecute={onBulkDeleteOrders}
+          />
 
           <div className="bg-white border border-[#E5E2DC] rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-[#E5E2DC] bg-[#F8F7F4] text-xs font-medium text-[#5B616E]">
+                    <th className="py-3 px-3 w-9">
+                      <input
+                        type="checkbox"
+                        checked={filteredOrders.length > 0 && selectedOrderIds.length === filteredOrders.length}
+                        onChange={(e) =>
+                          setSelectedOrderIds(e.target.checked ? filteredOrders.map((o) => o.id) : [])
+                        }
+                        aria-label="Seleccionar todas las órdenes visibles"
+                        className="rounded border-[#C8C3B8]"
+                      />
+                    </th>
                     <th className="py-3 px-4">N° OT</th>
                     <th className="py-3 px-4">Cliente</th>
                     <th className="py-3 px-4 hidden md:table-cell">Compromiso</th>
@@ -246,7 +333,7 @@ export const TallerView: React.FC<Props> = ({
                 <tbody className="divide-y divide-[#F0EDE7]">
                   {filteredOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-[#5B616E]">
+                      <td colSpan={9} className="py-10 text-center text-[#5B616E]">
                         {workOrders.length === 0
                           ? 'Aún no hay órdenes de trabajo. Crea la primera o importa tu planilla.'
                           : 'No hay órdenes que coincidan con tu búsqueda.'}
@@ -256,11 +343,13 @@ export const TallerView: React.FC<Props> = ({
                     filteredOrders.map((order) => {
                       const urgency = getDueUrgency(order.dueDate, order.status);
                       const liveClient = clientMap[order.clientId];
-                      const displayName = liveClient?.fullName || order.clientName;
+                      const isUnlinked = !order.clientId || Boolean(order.unlinkedReason);
+                      const displayName = liveClient?.fullName || order.clientName || 'Sin cliente asociado';
                       const displayRut = liveClient?.rut || order.clientRut || '';
                       const phoneVal = normalizePhone(
                         liveClient?.phone || order.clientPhone || ''
                       );
+                      const checked = selectedOrderIds.includes(order.id);
                       const statusColor =
                         order.status === 'Lista para retiro'
                           ? 'text-[#067647]'
@@ -270,12 +359,37 @@ export const TallerView: React.FC<Props> = ({
                           ? 'text-[#B42318]'
                           : 'text-[#1F364D]';
                       return (
-                        <tr key={order.id} className="hover:bg-[#F8F7F4]/60 transition-colors">
+                        <tr
+                          key={order.id}
+                          className={`hover:bg-[#F8F7F4]/60 transition-colors ${checked ? 'bg-[#F8F7F4]' : ''}`}
+                        >
+                          <td className="py-3 px-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setSelectedOrderIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, order.id]
+                                    : prev.filter((id) => id !== order.id)
+                                )
+                              }
+                              aria-label={`Seleccionar ${order.code}`}
+                              className="rounded border-[#C8C3B8]"
+                            />
+                          </td>
                           <td className="py-3 px-4 font-mono-num text-xs font-semibold text-[#1F364D] whitespace-nowrap">
                             {order.code}
                           </td>
                           <td className="py-3 px-4">
-                            <p className="font-medium text-[#1C1F26]">{displayName}</p>
+                            <p className={`font-medium ${isUnlinked ? 'text-[#B42318]' : 'text-[#1C1F26]'}`}>
+                              {displayName}
+                            </p>
+                            {isUnlinked && order.unlinkedReason && (
+                              <p className="text-[11px] text-[#B42318]">
+                                Motivo: {UNLINK_REASON_LABELS[order.unlinkedReason as UnlinkReason] || order.unlinkedReason}
+                              </p>
+                            )}
                             <p className="text-[11px] text-[#5B616E]">
                               {displayRut && (
                                 <span className="font-mono-num mr-2">{displayRut}</span>
@@ -286,7 +400,7 @@ export const TallerView: React.FC<Props> = ({
                                   · {order.assignedStaffName}
                                 </span>
                               )}
-                              {!phoneVal.valid && (
+                              {!isUnlinked && !phoneVal.valid && (
                                 <span className="ml-2 text-[#B42318] font-medium inline-flex items-center gap-0.5">
                                   <AlertCircle className="w-3 h-3" />
                                   Corregir tel.
@@ -394,6 +508,7 @@ export const TallerView: React.FC<Props> = ({
           onCreateClient={onCreateClient}
           onUpdateClient={onUpdateClient}
           onDeleteClient={onDeleteClient}
+          onBulkDeleteClients={onBulkDeleteClients}
           onMergeClients={onMergeClients}
         />
       )}
@@ -410,8 +525,10 @@ export const TallerView: React.FC<Props> = ({
         <ImportExportTab
           clients={clients}
           workOrders={workOrders}
-          onImportClients={onImportClients}
-          onImportOrders={onImportOrders}
+          products={products}
+          importBatches={importBatches}
+          auditLogs={auditLogs}
+          onCommitIntegralImport={onCommitIntegralImport}
         />
       )}
 

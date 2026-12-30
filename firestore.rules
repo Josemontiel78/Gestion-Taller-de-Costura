@@ -99,7 +99,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'code', 'rut', 'fullName', 'normalizedName', 'phone', 'phoneRaw',
-          'phoneValid', 'email', 'createdAtDate', 'notes', 'createdAt', 'updatedAt'
+          'phoneValid', 'email', 'createdAtDate', 'notes', 'importBatchId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isStr(data.code, 5, 32)
@@ -113,6 +113,7 @@ service cloud.firestore {
         && isStr(data.email, 0, 160)
         && isStr(data.createdAtDate, 0, 20)
         && isStr(data.notes, 0, 1200)
+        && isOptStr(data, 'importBatchId', 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -171,6 +172,10 @@ service cloud.firestore {
         );
     }
 
+    function isServiceAxis(a) {
+      return a in ['educacion', 'reparacion', 'maquinas', 'reutilizados'];
+    }
+
     function isValidWorkOrder(data) {
       return data.keys().hasAll([
           'ownerId', 'code', 'clientId', 'clientName', 'clientPhone',
@@ -182,6 +187,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'code', 'clientId', 'clientName', 'clientRut', 'clientPhone',
           'assignedStaffId', 'assignedStaffName',
+          'serviceAxis', 'unlinkedReason', 'importBatchId', 'sourceSheet', 'sourceRow', 'machineInfo',
           'entryDate', 'dueDate', 'status', 'paymentMethod', 'deposit',
           'noticeDate', 'deliveryDate', 'notes', 'items',
           'totalAmount', 'totalCost', 'balance', 'totalGarments',
@@ -190,12 +196,18 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && isStr(data.code, 4, 32)
         && data.code.matches('^OT-[0-9]{4,8}$')
-        && isValidId(data.clientId)
-        && isStr(data.clientName, 1, 140)
+        && (data.clientId == '' || isValidId(data.clientId))
+        && isStr(data.clientName, 0, 140)
         && isOptStr(data, 'clientRut', 20)
         && isStr(data.clientPhone, 0, 24)
         && isOptStr(data, 'assignedStaffId', 128)
         && isOptStr(data, 'assignedStaffName', 140)
+        && (!('serviceAxis' in data) || isServiceAxis(data.serviceAxis))
+        && isOptStr(data, 'unlinkedReason', 60)
+        && isOptStr(data, 'importBatchId', 128)
+        && isOptStr(data, 'sourceSheet', 120)
+        && (!('sourceRow' in data) || isNonNegNum(data.sourceRow))
+        && isOptStr(data, 'machineInfo', 200)
         && isStr(data.entryDate, 0, 20)
         && isStr(data.dueDate, 0, 20)
         && isOrderStatus(data.status)
@@ -311,6 +323,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOriginSource(o) {
+      return o in ['feria', 'ropa_americana', 'donacion', 'descarte_taller', 'nuevo'];
+    }
+
+    function isValidHygienization(h) {
+      return h is map
+        && h.keys().hasAll([
+          'preCutDone', 'focalizedClean', 'neutralSoap', 'whiteVinegar',
+          'naturalHerbs', 'sunDried', 'steamIroned'
+        ])
+        && h.keys().hasOnly([
+          'preCutDone', 'focalizedClean', 'neutralSoap', 'whiteVinegar',
+          'naturalHerbs', 'sunDried', 'steamIroned', 'date', 'notes'
+        ])
+        && h.preCutDone is bool
+        && h.focalizedClean is bool
+        && h.neutralSoap is bool
+        && h.whiteVinegar is bool
+        && h.naturalHerbs is bool
+        && h.sunDried is bool
+        && h.steamIroned is bool
+        && isOptStr(h, 'date', 20)
+        && isOptStr(h, 'notes', 300);
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll([
           'ownerId', 'sku', 'name', 'line', 'category', 'description',
@@ -318,7 +355,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'sku', 'name', 'line', 'category', 'description',
-          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'createdAt', 'updatedAt'
+          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active',
+          'importBatchId', 'originSource', 'cutDate', 'hygienization',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isStr(data.sku, 1, 40)
@@ -333,8 +372,62 @@ service cloud.firestore {
         && isStr(data.sizeOrMeasure, 0, 60)
         && isStr(data.imageKey, 0, 60)
         && data.active is bool
+        && isOptStr(data, 'importBatchId', 128)
+        && (!('originSource' in data) || isValidOriginSource(data.originSource))
+        && isOptStr(data, 'cutDate', 20)
+        && (!('hygienization' in data) || isValidHygienization(data.hygienization))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidImportBatch(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fileName', 'importedAtISO', 'totalRows', 'linkedCount',
+          'unlinkedCount', 'clientsCreated', 'ordersCreated', 'coursesCreated',
+          'productsCreated', 'reasonCounts', 'sheetSummaries', 'issues', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fileName', 'importedAtISO', 'totalRows', 'linkedCount',
+          'unlinkedCount', 'clientsCreated', 'ordersCreated', 'coursesCreated',
+          'productsCreated', 'reasonCounts', 'sheetSummaries', 'issues', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.fileName, 1, 180)
+        && isStr(data.importedAtISO, 1, 40)
+        && isNonNegNum(data.totalRows)
+        && isNonNegNum(data.linkedCount)
+        && isNonNegNum(data.unlinkedCount)
+        && isNonNegNum(data.clientsCreated)
+        && isNonNegNum(data.ordersCreated)
+        && isNonNegNum(data.coursesCreated)
+        && isNonNegNum(data.productsCreated)
+        && data.reasonCounts is map
+        && data.sheetSummaries is list && data.sheetSummaries.size() <= 40
+        && data.issues is list && data.issues.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'action', 'entityType', 'mode', 'count', 'dependentCount',
+          'filterSummary', 'reason', 'idsPreview', 'performedByEmail', 'createdAtISO', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'action', 'entityType', 'mode', 'count', 'dependentCount',
+          'filterSummary', 'reason', 'idsPreview', 'performedByEmail', 'createdAtISO', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.action in ['bulk_delete', 'xlsm_import']
+        && isStr(data.entityType, 1, 40)
+        && data.mode in ['selected', 'all', 'filtered', 'import']
+        && isNonNegNum(data.count)
+        && isNonNegNum(data.dependentCount)
+        && isStr(data.filterSummary, 0, 300)
+        && isStr(data.reason, 0, 400)
+        && data.idsPreview is list && data.idsPreview.size() <= 50
+        && isStr(data.performedByEmail, 0, 160)
+        && isStr(data.createdAtISO, 1, 40)
+        && data.createdAt is timestamp;
     }
 
     function isValidSale(data) {
@@ -439,8 +532,14 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+        && (
+          (incoming().clientId == '' && isStr(incoming().unlinkedReason, 1, 60))
+          || (
+            incoming().clientId != ''
+            && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+          )
+        );
       allow update: if isVerified() && isValidId(orderId)
         && isValidWorkOrder(incoming())
         && (isOwner(existing()) || isAdmin())
@@ -454,13 +553,19 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'clientId', 'clientName', 'clientRut', 'clientPhone',
               'assignedStaffId', 'assignedStaffName',
+              'serviceAxis', 'unlinkedReason', 'machineInfo',
               'entryDate', 'dueDate', 'status',
               'paymentMethod', 'deposit', 'noticeDate', 'deliveryDate', 'notes', 'items',
               'totalAmount', 'totalCost', 'balance', 'totalGarments', 'readyGarments',
               'hasUnquoted', 'updatedAt'
             ])
-            && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+            && (
+              incoming().clientId == ''
+              || (
+                existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+              )
+            )
           )
           || (
             (existing().status in ['Entregada', 'Anulada'])
@@ -468,9 +573,14 @@ service cloud.firestore {
           )
           || (
             (existing().status in ['Entregada', 'Anulada'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'clientRut', 'clientPhone', 'updatedAt'])
-            && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'clientRut', 'clientPhone', 'unlinkedReason', 'updatedAt'])
+            && (
+              incoming().clientId == ''
+              || (
+                existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+              )
+            )
           )
         );
       allow delete: if isVerified() && isValidId(orderId) && (isOwner(existing()) || isAdmin());
@@ -580,7 +690,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'sku', 'name', 'line', 'category', 'description', 'stock', 'unit',
-          'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'updatedAt'
+          'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active',
+          'originSource', 'cutDate', 'hygienization', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(productId) && (isOwner(existing()) || isAdmin());
     }
@@ -605,6 +716,28 @@ service cloud.firestore {
           'paymentMethod', 'clientName', 'clientPhone', 'sellerId', 'sellerName', 'notes', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(saleId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /importBatches/{batchId} {
+      allow get: if isSignedIn() && isValidId(batchId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(batchId)
+        && isValidImportBatch(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(batchId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && (isOwner(existing()) || isAdmin());
     }
   }
 }
