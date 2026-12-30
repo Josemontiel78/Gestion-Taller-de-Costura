@@ -1,0 +1,610 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global hardened helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'montielmarquezjoseeduardo@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(data) {
+      return isSignedIn() && data.ownerId == request.auth.uid;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || isStr(data[key], 0, maxLen);
+    }
+
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0 && val <= 1000000000;
+    }
+
+    function isOrderStatus(s) {
+      return s in ['Recibida', 'En proceso', 'Lista para retiro', 'Entregada', 'Anulada'];
+    }
+
+    function isPaymentMethod(p) {
+      return p in ['Efectivo', 'Transferencia', 'Tarjeta', 'Pendiente'];
+    }
+
+    function isCourseStatus(s) {
+      return s in ['Abierto', 'En curso', 'Finalizado', 'Completo'];
+    }
+
+    function isProductLine(l) {
+      return l in ['Telas y Accesorios', 'Ropa Reciclada'];
+    }
+
+    function isEnrollmentPayStatus(s) {
+      return s in ['Pagado', 'Abono', 'Pendiente'];
+    }
+
+    function isStaffRole(r) {
+      return r in ['Vendedor', 'Profesor', 'Costurera / Técnico', 'Administrador'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCounter(data) {
+      return data.keys().hasAll([
+          'ownerId', 'lastClientNum', 'lastOrderNum', 'lastCourseNum', 'lastSaleNum', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'lastClientNum', 'lastOrderNum', 'lastCourseNum', 'lastSaleNum', 'lastStaffNum', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isNonNegNum(data.lastClientNum)
+        && isNonNegNum(data.lastOrderNum)
+        && isNonNegNum(data.lastCourseNum)
+        && isNonNegNum(data.lastSaleNum)
+        && (!('lastStaffNum' in data) || isNonNegNum(data.lastStaffNum))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'fullName', 'normalizedName', 'phone', 'phoneRaw',
+          'phoneValid', 'email', 'createdAtDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'rut', 'fullName', 'normalizedName', 'phone', 'phoneRaw',
+          'phoneValid', 'email', 'createdAtDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 5, 32)
+        && data.code.matches('^CLI-[0-9]{4,8}$')
+        && isOptStr(data, 'rut', 20)
+        && isStr(data.fullName, 2, 140)
+        && isStr(data.normalizedName, 1, 140)
+        && isStr(data.phone, 0, 24)
+        && isStr(data.phoneRaw, 0, 40)
+        && data.phoneValid is bool
+        && isStr(data.email, 0, 160)
+        && isStr(data.createdAtDate, 0, 20)
+        && isStr(data.notes, 0, 1200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'fullName', 'rut', 'role', 'phone', 'email',
+          'commissionPct', 'active', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'fullName', 'rut', 'role', 'phone', 'email',
+          'commissionPct', 'active', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 4, 32)
+        && data.code.matches('^EQ-[0-9]{4,8}$')
+        && isStr(data.fullName, 2, 140)
+        && isStr(data.rut, 0, 20)
+        && isStaffRole(data.role)
+        && isStr(data.phone, 0, 24)
+        && isStr(data.email, 0, 160)
+        && (data.commissionPct is int || data.commissionPct is float) && data.commissionPct >= 0 && data.commissionPct <= 100
+        && data.active is bool
+        && isStr(data.notes, 0, 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrderItems(items) {
+      return items is list
+        && items.size() <= 30
+        && (
+          items.size() == 0 ||
+          (
+            items[0] is map
+            && items[0].keys().hasAll([
+              'id', 'garmentType', 'serviceType', 'quantity', 'description',
+              'unitPrice', 'unitCost', 'isQuotePending', 'subtotal', 'costSubtotal', 'isReady'
+            ])
+            && items[0].keys().hasOnly([
+              'id', 'garmentType', 'serviceType', 'quantity', 'description',
+              'unitPrice', 'unitCost', 'isQuotePending', 'subtotal', 'costSubtotal', 'isReady'
+            ])
+            && isStr(items[0].id, 1, 64)
+            && isStr(items[0].garmentType, 1, 60)
+            && isStr(items[0].serviceType, 1, 60)
+            && (items[0].quantity is int || items[0].quantity is float) && items[0].quantity >= 1 && items[0].quantity <= 999
+            && isStr(items[0].description, 0, 400)
+            && isNonNegNum(items[0].unitPrice)
+            && isNonNegNum(items[0].unitCost)
+            && items[0].isQuotePending is bool
+            && isNonNegNum(items[0].subtotal)
+            && isNonNegNum(items[0].costSubtotal)
+            && items[0].isReady is bool
+          )
+        );
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'clientId', 'clientName', 'clientPhone',
+          'entryDate', 'dueDate', 'status', 'paymentMethod', 'deposit',
+          'noticeDate', 'deliveryDate', 'notes', 'items',
+          'totalAmount', 'totalCost', 'balance', 'totalGarments',
+          'readyGarments', 'hasUnquoted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'clientId', 'clientName', 'clientRut', 'clientPhone',
+          'assignedStaffId', 'assignedStaffName',
+          'entryDate', 'dueDate', 'status', 'paymentMethod', 'deposit',
+          'noticeDate', 'deliveryDate', 'notes', 'items',
+          'totalAmount', 'totalCost', 'balance', 'totalGarments',
+          'readyGarments', 'hasUnquoted', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 4, 32)
+        && data.code.matches('^OT-[0-9]{4,8}$')
+        && isValidId(data.clientId)
+        && isStr(data.clientName, 1, 140)
+        && isOptStr(data, 'clientRut', 20)
+        && isStr(data.clientPhone, 0, 24)
+        && isOptStr(data, 'assignedStaffId', 128)
+        && isOptStr(data, 'assignedStaffName', 140)
+        && isStr(data.entryDate, 0, 20)
+        && isStr(data.dueDate, 0, 20)
+        && isOrderStatus(data.status)
+        && isPaymentMethod(data.paymentMethod)
+        && isNonNegNum(data.deposit)
+        && isStr(data.noticeDate, 0, 20)
+        && isStr(data.deliveryDate, 0, 20)
+        && isStr(data.notes, 0, 1500)
+        && isValidWorkOrderItems(data.items)
+        && isNonNegNum(data.totalAmount)
+        && isNonNegNum(data.totalCost)
+        && (data.balance is int || data.balance is float) && data.balance >= -1000000000 && data.balance <= 1000000000
+        && isNonNegNum(data.totalGarments)
+        && isNonNegNum(data.readyGarments)
+        && data.hasUnquoted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceCatalog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'garmentDefault', 'price', 'estimatedCost', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'garmentDefault', 'price', 'estimatedCost', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.name, 2, 120)
+        && isStr(data.category, 1, 60)
+        && isStr(data.garmentDefault, 0, 60)
+        && isNonNegNum(data.price)
+        && isNonNegNum(data.estimatedCost)
+        && isStr(data.notes, 0, 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'title', 'description', 'schedule', 'sessions',
+          'maxSeats', 'enrolledCount', 'price', 'materialCost', 'imageKey', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'title', 'description', 'schedule', 'sessions',
+          'maxSeats', 'enrolledCount', 'price', 'materialCost', 'imageKey',
+          'instructorId', 'instructorName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 5, 32)
+        && data.code.matches('^CUR-[0-9]{4,8}$')
+        && isStr(data.title, 2, 140)
+        && isStr(data.description, 0, 800)
+        && isStr(data.schedule, 0, 160)
+        && isNonNegNum(data.sessions)
+        && isNonNegNum(data.maxSeats)
+        && isNonNegNum(data.enrolledCount)
+        && isNonNegNum(data.price)
+        && isNonNegNum(data.materialCost)
+        && isStr(data.imageKey, 0, 60)
+        && isOptStr(data, 'instructorId', 128)
+        && isOptStr(data, 'instructorName', 140)
+        && isCourseStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourseModule(data) {
+      return data.keys().hasAll([
+          'ownerId', 'courseId', 'orderNum', 'title', 'description',
+          'durationLabel', 'price', 'materialCost', 'materialsIncluded',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'courseId', 'orderNum', 'title', 'description',
+          'durationLabel', 'price', 'materialCost', 'materialsIncluded',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.courseId)
+        && (data.orderNum is int || data.orderNum is float) && data.orderNum >= 1 && data.orderNum <= 999
+        && isStr(data.title, 2, 140)
+        && isStr(data.description, 0, 600)
+        && isStr(data.durationLabel, 0, 80)
+        && isNonNegNum(data.price)
+        && isNonNegNum(data.materialCost)
+        && isStr(data.materialsIncluded, 0, 300)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEnrollment(data) {
+      return data.keys().hasAll([
+          'ownerId', 'courseId', 'courseTitle', 'studentName', 'studentPhone',
+          'clientId', 'totalFee', 'amountPaid', 'paymentStatus', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'courseId', 'courseTitle', 'selectedModules', 'studentName', 'studentPhone',
+          'clientId', 'totalFee', 'amountPaid', 'paymentStatus', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.courseId)
+        && isStr(data.courseTitle, 1, 140)
+        && isOptStr(data, 'selectedModules', 400)
+        && isStr(data.studentName, 2, 140)
+        && isStr(data.studentPhone, 0, 24)
+        && isStr(data.clientId, 0, 128)
+        && isNonNegNum(data.totalFee)
+        && isNonNegNum(data.amountPaid)
+        && isEnrollmentPayStatus(data.paymentStatus)
+        && isStr(data.notes, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sku', 'name', 'line', 'category', 'description',
+          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sku', 'name', 'line', 'category', 'description',
+          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.sku, 1, 40)
+        && isStr(data.name, 2, 140)
+        && isProductLine(data.line)
+        && isStr(data.category, 1, 80)
+        && isStr(data.description, 0, 600)
+        && isNonNegNum(data.stock)
+        && isStr(data.unit, 1, 30)
+        && isNonNegNum(data.cost)
+        && isNonNegNum(data.price)
+        && isStr(data.sizeOrMeasure, 0, 60)
+        && isStr(data.imageKey, 0, 60)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'productId', 'productName', 'line', 'quantity',
+          'unitPrice', 'unitCost', 'totalAmount', 'totalCost', 'paymentMethod',
+          'clientName', 'clientPhone', 'saleDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'productId', 'productName', 'line', 'quantity',
+          'unitPrice', 'unitCost', 'totalAmount', 'totalCost', 'paymentMethod',
+          'clientName', 'clientPhone', 'sellerId', 'sellerName', 'saleDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 5, 32)
+        && data.code.matches('^VTA-[0-9]{4,8}$')
+        && isValidId(data.productId)
+        && isStr(data.productName, 1, 140)
+        && isProductLine(data.line)
+        && (data.quantity is int || data.quantity is float) && data.quantity > 0 && data.quantity <= 10000
+        && isNonNegNum(data.unitPrice)
+        && isNonNegNum(data.unitCost)
+        && isNonNegNum(data.totalAmount)
+        && isNonNegNum(data.totalCost)
+        && isPaymentMethod(data.paymentMethod)
+        && isStr(data.clientName, 0, 140)
+        && isStr(data.clientPhone, 0, 24)
+        && isOptStr(data, 'sellerId', 128)
+        && isOptStr(data, 'sellerName', 140)
+        && isStr(data.saleDate, 0, 20)
+        && isStr(data.notes, 0, 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /counters/{counterId} {
+      allow get: if isSignedIn() && isValidId(counterId) && counterId == request.auth.uid;
+      allow create: if isVerified() && isValidId(counterId) && counterId == request.auth.uid
+        && isValidCounter(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(counterId) && counterId == request.auth.uid
+        && isValidCounter(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastClientNum', 'lastOrderNum', 'lastCourseNum', 'lastSaleNum', 'lastStaffNum', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(clientId)
+        && isValidClient(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rut', 'fullName', 'normalizedName', 'phone', 'phoneRaw', 'phoneValid',
+          'email', 'createdAtDate', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(clientId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /staff/{staffId} {
+      allow get: if isSignedIn() && isValidId(staffId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(staffId)
+        && isValidStaffMember(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(staffId)
+        && isValidStaffMember(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'rut', 'role', 'phone', 'email', 'commissionPct', 'active', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(staffId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /workOrders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(orderId)
+        && isValidWorkOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(orderId)
+        && isValidWorkOrder(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            !(existing().status in ['Entregada', 'Anulada'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientId', 'clientName', 'clientRut', 'clientPhone',
+              'assignedStaffId', 'assignedStaffName',
+              'entryDate', 'dueDate', 'status',
+              'paymentMethod', 'deposit', 'noticeDate', 'deliveryDate', 'notes', 'items',
+              'totalAmount', 'totalCost', 'balance', 'totalGarments', 'readyGarments',
+              'hasUnquoted', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+          )
+          || (
+            (existing().status in ['Entregada', 'Anulada'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'noticeDate', 'updatedAt'])
+          )
+          || (
+            (existing().status in ['Entregada', 'Anulada'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'clientRut', 'clientPhone', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
+            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow delete: if isVerified() && isValidId(orderId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /serviceCatalog/{serviceId} {
+      allow get: if isSignedIn() && isValidId(serviceId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(serviceId)
+        && isValidServiceCatalog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(serviceId)
+        && isValidServiceCatalog(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'garmentDefault', 'price', 'estimatedCost', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(serviceId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /courses/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(courseId)
+        && isValidCourse(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(courseId)
+        && isValidCourse(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'schedule', 'sessions', 'maxSeats', 'enrolledCount',
+          'price', 'materialCost', 'imageKey', 'instructorId', 'instructorName', 'status', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(courseId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /courseModules/{moduleId} {
+      allow get: if isSignedIn() && isValidId(moduleId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(moduleId)
+        && isValidCourseModule(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/courses/$(incoming().courseId))
+        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(moduleId)
+        && isValidCourseModule(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().courseId == existing().courseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orderNum', 'title', 'description', 'durationLabel', 'price',
+          'materialCost', 'materialsIncluded', 'active', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(moduleId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /enrollments/{enrollmentId} {
+      allow get: if isSignedIn() && isValidId(enrollmentId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(enrollmentId)
+        && isValidEnrollment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/courses/$(incoming().courseId))
+        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(enrollmentId)
+        && isValidEnrollment(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentName', 'studentPhone', 'clientId', 'selectedModules', 'totalFee', 'amountPaid',
+          'paymentStatus', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(enrollmentId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(productId)
+        && isValidProduct(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'sku', 'name', 'line', 'category', 'description', 'stock', 'unit',
+          'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(productId) && (isOwner(existing()) || isAdmin());
+    }
+
+    match /sales/{saleId} {
+      allow get: if isSignedIn() && isValidId(saleId) && (isOwner(existing()) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(saleId)
+        && isValidSale(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+        && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(saleId)
+        && isValidSale(incoming())
+        && (isOwner(existing()) || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'paymentMethod', 'clientName', 'clientPhone', 'sellerId', 'sellerName', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(saleId) && (isOwner(existing()) || isAdmin());
+    }
+  }
+}

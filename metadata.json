@@ -1,0 +1,6 @@
+{
+  "name": "BASTA LU — Taller, Cursos y Tienda Textil",
+  "description": "Sistema de gestión para BASTA LU (Cuando la reparación toma sentido): taller de costura y reparación de máquinas, CRM sin duplicados, órdenes de trabajo con WhatsApp en 1 clic, cursos y tienda de telas, accesorios y ropa reciclada.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

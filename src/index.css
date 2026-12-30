@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-linen: #F8F7F4;
+  --color-paper: #FFFFFF;
+  --color-sand: #F0EDE7;
+  --color-hairline: #E5E2DC;
+  --color-ink: #1C1F26;
+  --color-muted: #5B616E;
+  --color-indigo-atelier: #1F364D;
+  --color-indigo-hover: #172A3C;
+  --color-ochre: #B5851B;
+  --color-ochre-soft: #FBF6E9;
+}
+
+:root {
+  --theme-primary: #1F364D;
+  --theme-primary-hover: #172A3C;
+  --theme-canvas: #F8F7F4;
+  --theme-sand: #F0EDE7;
+  --theme-hairline: #E5E2DC;
+  --theme-accent: #B5851B;
+  --theme-accent-soft: #FBF6E9;
+}
+
+@layer base {
+  html, body {
+    font-family: var(--font-sans);
+    background-color: var(--theme-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  @media (max-width: 639px) {
+    input, select, textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+@layer utilities {
+  .bg-\[\#1F364D\] { background-color: var(--theme-primary) !important; }
+  .hover\:bg-\[\#172A3C\]:hover { background-color: var(--theme-primary-hover) !important; }
+  .text-\[\#1F364D\] { color: var(--theme-primary) !important; }
+  .border-\[\#1F364D\] { border-color: var(--theme-primary) !important; }
+  .hover\:border-\[\#1F364D\]:hover { border-color: var(--theme-primary) !important; }
+  .focus\:border-\[\#1F364D\]:focus { border-color: var(--theme-primary) !important; }
+  .bg-\[\#F8F7F4\] { background-color: var(--theme-canvas) !important; }
+  .hover\:bg-\[\#F8F7F4\]:hover { background-color: var(--theme-canvas) !important; }
+  .bg-\[\#F0EDE7\] { background-color: var(--theme-sand) !important; }
+  .hover\:bg-\[\#F0EDE7\]:hover { background-color: var(--theme-sand) !important; }
+  .border-\[\#E5E2DC\] { border-color: var(--theme-hairline) !important; }
+  .divide-\[\#E5E2DC\] > :not(:last-child) { border-color: var(--theme-hairline) !important; }
+  .bg-\[\#FBF6E9\] { background-color: var(--theme-accent-soft) !important; }
+  .text-\[\#B5851B\] { color: var(--theme-accent) !important; }
+}
+
+.pb-safe {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for tables and drawers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6D2C9;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B2A6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

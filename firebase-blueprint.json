@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "Counter": {
+      "title": "Correlativo por Cuenta",
+      "description": "Contadores numéricos para códigos autogenerados CLI-XXXX, OT-XXXX, CUR-XXXX, VTA-XXXX y EQ-XXXX.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastClientNum": { "type": "number" },
+        "lastOrderNum": { "type": "number" },
+        "lastCourseNum": { "type": "number" },
+        "lastSaleNum": { "type": "number" },
+        "lastStaffNum": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "lastClientNum", "lastOrderNum", "lastCourseNum", "lastSaleNum", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Cliente CRM",
+      "description": "Registro de cliente sin duplicados con RUT chileno y normalización de WhatsApp.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^CLI-[0-9]{4,8}$" },
+        "rut": { "type": "string", "maxLength": 20 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "normalizedName": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "phoneRaw": { "type": "string", "maxLength": 40 },
+        "phoneValid": { "type": "boolean" },
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAtDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "fullName", "normalizedName", "phone", "phoneRaw", "phoneValid", "email", "createdAtDate", "notes", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "Integrante del Equipo",
+      "description": "Vendedores, profesores, costureras y técnicos del taller BASTA LU.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^EQ-[0-9]{4,8}$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "rut": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["Vendedor", "Profesor", "Costurera / Técnico", "Administrador"] },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "commissionPct": { "type": "number" },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "fullName", "rut", "role", "phone", "email", "commissionPct", "active", "notes", "createdAt", "updatedAt"]
+    },
+    "WorkOrder": {
+      "title": "Orden de Trabajo",
+      "description": "Orden de taller con ítems dinámicos de prendas/equipos, costos, abono, RUT y responsable.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^OT-[0-9]{4,8}$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 140 },
+        "clientRut": { "type": "string", "maxLength": 20 },
+        "clientPhone": { "type": "string", "maxLength": 24 },
+        "assignedStaffId": { "type": "string", "maxLength": 128 },
+        "assignedStaffName": { "type": "string", "maxLength": 140 },
+        "entryDate": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["Recibida", "En proceso", "Lista para retiro", "Entregada", "Anulada"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Efectivo", "Transferencia", "Tarjeta", "Pendiente"]
+        },
+        "deposit": { "type": "number" },
+        "noticeDate": { "type": "string", "maxLength": 20 },
+        "deliveryDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "items": { "type": "array", "description": "Lista acotada (máx 30) de prendas o trabajos de la orden." },
+        "totalAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "balance": { "type": "number" },
+        "totalGarments": { "type": "number" },
+        "readyGarments": { "type": "number" },
+        "hasUnquoted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "code", "clientId", "clientName", "clientPhone",
+        "entryDate", "dueDate", "status", "paymentMethod", "deposit",
+        "noticeDate", "deliveryDate", "notes", "items", "totalAmount",
+        "totalCost", "balance", "totalGarments", "readyGarments",
+        "hasUnquoted", "createdAt", "updatedAt"
+      ]
+    },
+    "ServiceCatalogItem": {
+      "title": "Servicio del Tarifario",
+      "description": "Referencia de precio de venta y costo estimado para servicios del taller.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "garmentDefault": { "type": "string", "maxLength": 60 },
+        "price": { "type": "number" },
+        "estimatedCost": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "garmentDefault", "price", "estimatedCost", "notes", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Curso o Taller",
+      "description": "Frente 2: cursos de costura, upcycling y manejo de máquina doméstica.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^CUR-[0-9]{4,8}$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 800 },
+        "schedule": { "type": "string", "maxLength": 160 },
+        "sessions": { "type": "number" },
+        "maxSeats": { "type": "number" },
+        "enrolledCount": { "type": "number" },
+        "price": { "type": "number" },
+        "materialCost": { "type": "number" },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "instructorId": { "type": "string", "maxLength": 128 },
+        "instructorName": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["Abierto", "En curso", "Finalizado", "Completo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "title", "description", "schedule", "sessions", "maxSeats", "enrolledCount", "price", "materialCost", "imageKey", "status", "createdAt", "updatedAt"]
+    },
+    "CourseModule": {
+      "title": "Módulo de Curso",
+      "description": "Módulo opcional dentro de un curso de costura para organizar temario y venta modular.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNum": { "type": "number" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "durationLabel": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "materialCost": { "type": "number" },
+        "materialsIncluded": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "courseId", "orderNum", "title", "description", "durationLabel", "price", "materialCost", "materialsIncluded", "active", "createdAt", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Inscripción a Curso",
+      "description": "Alumna o alumno inscrito en un curso de BASTA LU (curso completo o módulos seleccionados).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "maxLength": 140 },
+        "selectedModules": { "type": "string", "maxLength": 400 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "studentPhone": { "type": "string", "maxLength": 24 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "totalFee": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Pagado", "Abono", "Pendiente"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "courseId", "courseTitle", "studentName", "studentPhone", "clientId", "totalFee", "amountPaid", "paymentStatus", "notes", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Producto Tienda",
+      "description": "Frente 3: telas, accesorios de costura y prendas de ropa reciclada (upcycling).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "line": { "type": "string", "enum": ["Telas y Accesorios", "Ropa Reciclada"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "stock": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "cost": { "type": "number" },
+        "price": { "type": "number" },
+        "sizeOrMeasure": { "type": "string", "maxLength": 60 },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sku", "name", "line", "category", "description", "stock", "unit", "cost", "price", "sizeOrMeasure", "imageKey", "active", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Venta Tienda",
+      "description": "Registro de venta de telas, accesorios o ropa reciclada con vendedor asignado.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^VTA-[0-9]{4,8}$" },
+        "productId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "maxLength": 140 },
+        "line": { "type": "string", "enum": ["Telas y Accesorios", "Ropa Reciclada"] },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Efectivo", "Transferencia", "Tarjeta", "Pendiente"] },
+        "clientName": { "type": "string", "maxLength": 140 },
+        "clientPhone": { "type": "string", "maxLength": 24 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 140 },
+        "saleDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "productId", "productName", "line", "quantity", "unitPrice", "unitCost", "totalAmount", "totalCost", "paymentMethod", "clientName", "clientPhone", "saleDate", "notes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Correlativos por cuenta de usuario."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "CRM de clientes de BASTA LU sin duplicados con RUT."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Equipo de vendedores, profesores, costureras y técnicos."
+    },
+    "/workOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Órdenes de trabajo del taller con ítems acotados."
+    },
+    "/serviceCatalog/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceCatalogItem" },
+      "description": "Tarifario de precios y costos estimados de servicios."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Cursos de costura y talleres creativos."
+    },
+    "/courseModules/{moduleId}": {
+      "schema": { "$ref": "#/entities/CourseModule" },
+      "description": "Módulos opcionales de temario y venta modular asociados a cursos de costura."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/Enrollment" },
+      "description": "Inscripciones de alumnas y alumnos a cursos."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Inventario de telas, accesorios y ropa reciclada."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Registro de ventas directas de tienda."
+    }
+  }
+}
