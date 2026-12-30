@@ -94,4 +94,58 @@ export function parseFriendlyFirestoreError(err: unknown): string {
   }
 }
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
+export interface AuthErrorInfo {
+  code: string;
+  message: string;
+  domain?: string;
+}
+
+export function parseFriendlyAuthError(err: unknown): AuthErrorInfo {
+  const rawCode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const hostname =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : '';
+
+  if (
+    rawCode === 'auth/unauthorized-domain' ||
+    rawMessage.includes('auth/unauthorized-domain')
+  ) {
+    return {
+      code: 'auth/unauthorized-domain',
+      domain: hostname,
+      message: `El dominio "${hostname || 'actual'}" aún no está autorizado en Firebase Authentication.`,
+    };
+  }
+  if (rawCode === 'auth/popup-blocked') {
+    return {
+      code: rawCode,
+      message: 'El navegador bloqueó la ventana de Google. Permite las ventanas emergentes para este sitio e inténtalo de nuevo.',
+    };
+  }
+  if (rawCode === 'auth/popup-closed-by-user' || rawCode === 'auth/cancelled-popup-request') {
+    return {
+      code: rawCode,
+      message: 'Se cerró la ventana de acceso antes de completar el inicio de sesión.',
+    };
+  }
+  if (rawCode === 'auth/network-request-failed') {
+    return {
+      code: rawCode,
+      message: 'Error de red al conectar con Google/Firebase. Verifica tu conexión a internet e inténtalo de nuevo.',
+    };
+  }
+  return {
+    code: rawCode || 'auth/unknown',
+    message: rawMessage || 'No se pudo iniciar sesión. Inténtalo nuevamente.',
+  };
+}
+
 void testConnection();

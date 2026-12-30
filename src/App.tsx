@@ -1,15 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   GraduationCap,
   LayoutDashboard,
   LogOut,
   Palette,
+  RefreshCw,
   Scissors,
   ShoppingBag,
   Users,
+  WifiOff,
 } from 'lucide-react';
-import { auth, googleProvider, parseFriendlyFirestoreError } from './lib/firebase';
+import {
+  auth,
+  AuthErrorInfo,
+  googleProvider,
+  parseFriendlyAuthError,
+  parseFriendlyFirestoreError,
+} from './lib/firebase';
 import {
   createClient,
   createEnrollment,
@@ -127,7 +135,7 @@ function BastaLuApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorInfo | null>(null);
 
   const [section, setSection] = useState<AppSection>('panel');
   const [tallerTab, setTallerTab] = useState<TallerTab>('ordenes');
@@ -163,28 +171,65 @@ function BastaLuApp() {
     saveThemePreferences(themeId, sidebarStyle);
   }, [activeTheme, themeId, sidebarStyle]);
 
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline' | 'error'>(
+    () => (typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle')
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const lastSyncTimestampRef = useRef<number>(0);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3200);
   }, []);
 
-  const refreshData = useCallback(async (uid: string) => {
-    setLoadingData(true);
-    try {
-      const data = await loadAllWorkspaceData(uid);
-      setClients(data.clients);
-      setStaff(data.staff);
-      setWorkOrders(data.workOrders);
-      setServiceCatalog(data.serviceCatalog);
-      setCourses(data.courses);
-      setCourseModules(data.courseModules);
-      setEnrollments(data.enrollments);
-      setProducts(data.products);
-      setSales(data.sales);
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+  const refreshData = useCallback(
+    async (uid: string, opts?: { silent?: boolean; manual?: boolean }) => {
+      const silent = Boolean(opts?.silent);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        setSyncStatus('offline');
+        if (opts?.manual) {
+          showToast('Sin conexión. Tus cambios se sincronizarán al volver internet.');
+        }
+        return;
+      }
+
+      if (!silent) setLoadingData(true);
+      setSyncStatus('syncing');
+      try {
+        const data = await loadAllWorkspaceData(uid);
+        setClients(data.clients);
+        setStaff(data.staff);
+        setWorkOrders(data.workOrders);
+        setServiceCatalog(data.serviceCatalog);
+        setCourses(data.courses);
+        setCourseModules(data.courseModules);
+        setEnrollments(data.enrollments);
+        setProducts(data.products);
+        setSales(data.sales);
+        lastSyncTimestampRef.current = Date.now();
+        const now = new Date();
+        setLastSyncedAt(
+          `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+        );
+        setSyncStatus('synced');
+        if (opts?.manual) {
+          showToast('Datos sincronizados con la nube.');
+        }
+      } catch (err) {
+        setSyncStatus('error');
+        if (opts?.manual || !silent) {
+          showToast(parseFriendlyFirestoreError(err));
+        }
+      } finally {
+        if (!silent) setLoadingData(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -200,13 +245,48 @@ function BastaLuApp() {
     }
   }, [authReady, user?.uid, refreshData]);
 
+  // Multi-device & multi-network auto-sync (throttled to respect Firestore read quota)
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (user?.uid) {
+        void refreshData(user.uid, { silent: true });
+      } else {
+        setSyncStatus('idle');
+      }
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('offline');
+    };
+    const handleVisibilityOrFocus = () => {
+      if (!user?.uid) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const elapsed = Date.now() - lastSyncTimestampRef.current;
+      if (elapsed >= 30_000) {
+        void refreshData(user.uid, { silent: true });
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [user?.uid, refreshData]);
+
   const handleSignIn = async () => {
     setAuthError(null);
     setAuthLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
+      setAuthError(parseFriendlyAuthError(err));
     } finally {
       setAuthLoading(false);
     }
@@ -214,6 +294,9 @@ function BastaLuApp() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+    lastSyncTimestampRef.current = 0;
+    setLastSyncedAt(null);
+    setSyncStatus(isOnline ? 'idle' : 'offline');
     setClients([]);
     setStaff([]);
     setWorkOrders([]);
@@ -813,6 +896,45 @@ function BastaLuApp() {
           </div>
           <button
             type="button"
+            onClick={() => void refreshData(user.uid, { silent: true, manual: true })}
+            disabled={syncStatus === 'syncing'}
+            title="Traer los últimos cambios guardados desde otros dispositivos"
+            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors disabled:opacity-60 ${
+              sidebarStyle === 'solid'
+                ? 'text-white/85 hover:bg-white/12 hover:text-white'
+                : 'text-[#5B616E] hover:bg-[#F0EDE7] hover:text-[#1C1F26]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              {!isOnline || syncStatus === 'offline' ? (
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                />
+              )}
+              <span className="truncate">
+                {!isOnline || syncStatus === 'offline'
+                  ? 'Sin conexión'
+                  : syncStatus === 'syncing'
+                  ? 'Sincronizando...'
+                  : syncStatus === 'error'
+                  ? 'Reintentar'
+                  : 'Sincronizar'}
+              </span>
+            </span>
+            {isOnline && lastSyncedAt && syncStatus !== 'syncing' && (
+              <span
+                className={`font-mono text-[10px] tabular-nums shrink-0 ${
+                  sidebarStyle === 'solid' ? 'text-white/60' : 'text-[#8C92A0]'
+                }`}
+              >
+                {lastSyncedAt}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={handleSignOut}
             className={`w-full flex items-center gap-2 px-3 py-2 text-xs font-medium rounded-lg transition-colors ${
               sidebarStyle === 'solid'
@@ -854,6 +976,30 @@ function BastaLuApp() {
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => void refreshData(user.uid, { silent: true, manual: true })}
+            disabled={syncStatus === 'syncing'}
+            className={`p-1.5 rounded-lg transition-colors disabled:opacity-60 ${
+              sidebarStyle === 'solid' ? 'text-white/85 hover:bg-white/15' : 'text-[#5B616E] hover:bg-[#F0EDE7]'
+            }`}
+            aria-label="Sincronizar con la nube"
+            title={
+              !isOnline || syncStatus === 'offline'
+                ? 'Sin conexión'
+                : lastSyncedAt
+                ? `Sincronizado ${lastSyncedAt}`
+                : 'Sincronizar datos'
+            }
+          >
+            {!isOnline || syncStatus === 'offline' ? (
+              <WifiOff className="w-4 h-4" />
+            ) : (
+              <RefreshCw
+                className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+              />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setMobileThemeOpen((v) => !v)}

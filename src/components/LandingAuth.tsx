@@ -1,15 +1,28 @@
-import React from 'react';
-import { ArrowRight, Scissors } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, Check, Copy, ExternalLink, Scissors } from 'lucide-react';
 import { ASSETS } from '../utils/formatters';
+import { AuthErrorInfo, FIREBASE_AUTH_SETTINGS_URL, FIREBASE_PROJECT_ID } from '../lib/firebase';
 import { ImageWithFallback } from './ImageWithFallback';
 
 interface Props {
   onSignIn: () => void;
   loading: boolean;
-  error: string | null;
+  error: AuthErrorInfo | null;
 }
 
 export const LandingAuth: React.FC<Props> = ({ onSignIn, loading, error }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F8F7F4] text-[#1C1F26] flex flex-col">
       {/* Top Bar Contract: 3 exact zones */}
@@ -60,11 +73,54 @@ export const LandingAuth: React.FC<Props> = ({ onSignIn, loading, error }) => {
               Reemplaza la planilla de cálculo por un sistema ordenado para gestionar órdenes de trabajo, clientes sin duplicados, valores con costos reales, cursos y venta de telas y ropa reciclada.
             </p>
 
-            {error && (
+            {error && error.code === 'auth/unauthorized-domain' ? (
+              <div className="text-xs bg-[#FEF3F2] border border-[#FECDCA] text-[#7A271A] rounded-xl p-4 mb-5 space-y-3">
+                <div>
+                  <p className="font-semibold text-[#B42318]">
+                    Falta autorizar este dominio en Firebase
+                  </p>
+                  <p className="mt-1 leading-relaxed text-[#7A271A]">
+                    Agrega este dominio en el proyecto <span className="font-mono font-medium">{FIREBASE_PROJECT_ID}</span> para habilitar el acceso con Google desde aquí:
+                  </p>
+                </div>
+
+                {error.domain && (
+                  <div className="flex items-center justify-between gap-2 bg-white border border-[#FECDCA] rounded-lg px-3 py-2">
+                    <code className="font-mono text-[11px] text-[#1C1F26] truncate">
+                      {error.domain}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDomain(error.domain || '')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1F364D] text-white text-[11px] font-medium hover:bg-[#172A3C] transition-colors shrink-0"
+                    >
+                      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copied ? 'Copiado' : 'Copiar'}
+                    </button>
+                  </div>
+                )}
+
+                <ol className="list-decimal list-inside space-y-1 text-[11px] leading-relaxed text-[#7A271A]">
+                  <li>Abre <span className="font-medium">Authentication → Settings → Authorized domains</span>.</li>
+                  <li>Pulsa <span className="font-medium">Add domain</span> y pega el dominio de arriba.</li>
+                  <li>Guarda y vuelve a pulsar <span className="font-medium">Continuar con Google</span>.</li>
+                </ol>
+
+                <a
+                  href={FIREBASE_AUTH_SETTINGS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-medium text-[#1F364D] hover:underline underline-offset-4"
+                >
+                  Abrir configuración en Firebase Console
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            ) : error ? (
               <p className="text-xs text-[#B42318] bg-[#FEF3F2] border border-[#FECDCA] rounded-lg px-3.5 py-2.5 mb-4">
-                {error}
+                {error.message}
               </p>
-            )}
+            ) : null}
 
             <div className="flex flex-wrap items-center gap-4">
               <button
