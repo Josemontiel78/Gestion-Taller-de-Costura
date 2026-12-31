@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   MessageCircle,
   Pencil,
   Plus,
@@ -17,9 +18,10 @@ import {
   CourseModule,
   CourseStatus,
   Enrollment,
+  ModuleEvaluation,
   StaffMember,
 } from '../types/models';
-import { formatCLP, getImageByKey, normalizePhone } from '../utils/formatters';
+import { formatCLP, formatRUT, getImageByKey, normalizePhone, validateRUT } from '../utils/formatters';
 import { buildWhatsAppUrl, generateCourseMessage } from '../utils/whatsapp';
 import { ImageWithFallback } from './ImageWithFallback';
 import { ConfirmModal } from './ConfirmModal';
@@ -39,10 +41,12 @@ interface Props {
     input: Omit<CourseModule, 'id' | 'ownerId'> & { id?: string }
   ) => Promise<void>;
   onDeleteCourseModule: (id: string) => Promise<void>;
+  canGradeModules?: boolean;
   onCreateEnrollment: (
     course: Course,
     input: {
       studentName: string;
+      studentRut?: string;
       studentPhone: string;
       clientId: string;
       selectedModules?: string;
@@ -52,6 +56,10 @@ interface Props {
     }
   ) => Promise<void>;
   onUpdateEnrollmentPayment: (id: string, amountPaid: number, totalFee: number) => Promise<void>;
+  onUpdateEnrollmentProgress: (
+    id: string,
+    moduleProgress: Record<string, ModuleEvaluation>
+  ) => Promise<void>;
 }
 
 export const CoursesView: React.FC<Props> = ({
@@ -64,8 +72,10 @@ export const CoursesView: React.FC<Props> = ({
   onDeleteCourse,
   onSaveCourseModule,
   onDeleteCourseModule,
+  canGradeModules = true,
   onCreateEnrollment,
   onUpdateEnrollmentPayment,
+  onUpdateEnrollmentProgress,
 }) => {
   const [courseModalOpen, setCourseModalOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
@@ -100,14 +110,18 @@ export const CoursesView: React.FC<Props> = ({
   const [selectedModIds, setSelectedModIds] = useState<string[]>([]);
   const [enrollTotalFee, setEnrollTotalFee] = useState(0);
   const [studentName, setStudentName] = useState('');
+  const [studentRut, setStudentRut] = useState('');
   const [studentPhone, setStudentPhone] = useState('');
   const [selectedClientId, setSelectedClientId] = useState('');
   const [amountPaid, setAmountPaid] = useState(0);
   const [enrollNotes, setEnrollNotes] = useState('');
+  const [enrollError, setEnrollError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [progressTarget, setProgressTarget] = useState<Enrollment | null>(null);
+  const [progressDraft, setProgressDraft] = useState<Record<string, ModuleEvaluation>>({});
 
   const modulesByCourse = useMemo(() => {
     const map: Record<string, CourseModule[]> = {};
@@ -238,9 +252,11 @@ export const CoursesView: React.FC<Props> = ({
     setEnrollTotalFee(course.price);
     setAmountPaid(0);
     setStudentName('');
+    setStudentRut('');
     setStudentPhone('');
     setSelectedClientId('');
     setEnrollNotes('');
+    setEnrollError(null);
   };
 
   const toggleEnrollModule = (mod: CourseModule, course: Course) => {
@@ -261,7 +277,15 @@ export const CoursesView: React.FC<Props> = ({
 
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEnrollError(null);
     if (!enrollTarget || !studentName.trim()) return;
+    if (studentRut.trim()) {
+      const check = validateRUT(studentRut);
+      if (!check.valid) {
+        setEnrollError(check.error || 'RUT chileno inválido.');
+        return;
+      }
+    }
     const activeMods = (modulesByCourse[enrollTarget.id] || []).filter((m) => m.active);
     const chosenMods =
       enrollMode === 'modules'
@@ -276,6 +300,7 @@ export const CoursesView: React.FC<Props> = ({
     try {
       await onCreateEnrollment(enrollTarget, {
         studentName: studentName.trim(),
+        studentRut: studentRut.trim() ? formatRUT(studentRut) : '',
         studentPhone: studentPhone.trim(),
         clientId: selectedClientId,
         selectedModules: selectedModulesLabel,
@@ -285,11 +310,13 @@ export const CoursesView: React.FC<Props> = ({
       });
       setEnrollTarget(null);
       setStudentName('');
+      setStudentRut('');
       setStudentPhone('');
       setSelectedClientId('');
       setSelectedModIds([]);
       setAmountPaid(0);
       setEnrollNotes('');
+      setEnrollError(null);
     } finally {
       setSaving(false);
     }
@@ -556,6 +583,7 @@ export const CoursesView: React.FC<Props> = ({
                       <td className="py-3 px-4">
                         <p className="font-medium text-[#1C1F26]">{en.studentName}</p>
                         <p className="text-xs font-mono-num text-[#5B616E]">
+                          {en.studentRut ? `${en.studentRut} · ` : ''}
                           {en.studentPhone || 'Sin teléfono'}
                         </p>
                       </td>
@@ -581,6 +609,18 @@ export const CoursesView: React.FC<Props> = ({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProgressTarget(en);
+                              setProgressDraft(en.moduleProgress || {});
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1F364D] bg-[#F8F7F4] border border-[#E5E2DC] rounded-md hover:bg-[#F0EDE7]"
+                            title="Avance por módulos y evaluaciones"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            Avance
+                          </button>
                           {balance > 0 && (
                             <button
                               type="button"
@@ -1132,6 +1172,7 @@ export const CoursesView: React.FC<Props> = ({
                         setSelectedClientId(e.target.value);
                         if (c) {
                           setStudentName(c.fullName);
+                          setStudentRut(c.rut || '');
                           setStudentPhone(c.phone);
                         }
                       }}
@@ -1146,6 +1187,11 @@ export const CoursesView: React.FC<Props> = ({
                     </select>
                   </div>
                 )}
+                {enrollError && (
+                  <div className="p-2.5 rounded-lg bg-[#FEF3F2] border border-[#FECDCA] text-xs text-[#B42318]">
+                    {enrollError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium text-[#5B616E] mb-1">
                     Nombre *
@@ -1157,6 +1203,33 @@ export const CoursesView: React.FC<Props> = ({
                     onChange={(e) => setStudentName(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                    RUT chileno (opcional · permite consultar avance)
+                  </label>
+                  <input
+                    type="text"
+                    value={studentRut}
+                    onChange={(e) => {
+                      setStudentRut(formatRUT(e.target.value));
+                      setEnrollError(null);
+                    }}
+                    placeholder="12.345.678-9"
+                    maxLength={12}
+                    className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                  />
+                  {studentRut.trim() && (
+                    <p
+                      className={`text-[11px] mt-1 ${
+                        validateRUT(studentRut).valid ? 'text-[#067647]' : 'text-[#B42318]'
+                      }`}
+                    >
+                      {validateRUT(studentRut).valid
+                        ? 'RUT válido'
+                        : validateRUT(studentRut).error || 'Formato inválido'}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#5B616E] mb-1">
@@ -1259,6 +1332,127 @@ export const CoursesView: React.FC<Props> = ({
         }}
         onCancel={() => setDeleteModuleTarget(null)}
       />
+
+      {progressTarget && (() => {
+        const mods = modulesByCourse[progressTarget.courseId] || [];
+        const entries =
+          mods.length > 0
+            ? mods.map((m) => ({ key: m.id, label: `M${m.orderNum}: ${m.title}` }))
+            : [{ key: 'general', label: 'Evaluación general del curso' }];
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1F26]/40 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-lg bg-white border border-[#E5E2DC] rounded-xl overflow-hidden shadow-xl max-h-[90dvh] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E2DC]">
+                <div>
+                  <h3 className="font-display text-lg font-semibold text-[#1C1F26]">
+                    Avance y evaluaciones
+                  </h3>
+                  <p className="text-xs text-[#5B616E]">
+                    {progressTarget.studentName} · {progressTarget.courseTitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProgressTarget(null)}
+                  className="p-1.5 rounded-md text-[#5B616E] hover:bg-[#F0EDE7]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-3 overflow-y-auto">
+                {entries.map((item) => {
+                  const ev = progressDraft[item.key] || { completed: false, grade: '', note: '' };
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#1C1F26]">{item.label}</span>
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#067647] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(ev.completed)}
+                            onChange={(e) =>
+                              setProgressDraft((prev) => ({
+                                ...prev,
+                                [item.key]: { ...ev, completed: e.target.checked },
+                              }))
+                            }
+                            className="rounded accent-[#067647]"
+                          />
+                          Completado
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={ev.grade || ''}
+                          onChange={(e) =>
+                            setProgressDraft((prev) => ({
+                              ...prev,
+                              [item.key]: { ...ev, grade: e.target.value },
+                            }))
+                          }
+                          placeholder="Nota / estado (Ej: 6,5 / Aprob.)"
+                          className="sm:col-span-1 px-2.5 py-1.5 text-xs bg-white border border-[#E5E2DC] rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          value={ev.note || ''}
+                          onChange={(e) =>
+                            setProgressDraft((prev) => ({
+                              ...prev,
+                              [item.key]: { ...ev, note: e.target.value },
+                            }))
+                          }
+                          placeholder="Observación de la profesora..."
+                          className="sm:col-span-2 px-2.5 py-1.5 text-xs bg-white border border-[#E5E2DC] rounded-lg"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="px-5 py-3.5 border-t border-[#E5E2DC] bg-[#F8F7F4] flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setProgressTarget(null)}
+                  className="px-4 py-2 text-xs font-medium bg-white border border-[#E5E2DC] rounded-lg"
+                >
+                  {canGradeModules ? 'Cancelar' : 'Cerrar'}
+                </button>
+                {canGradeModules ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      setSaving(true);
+                      try {
+                        await onUpdateEnrollmentProgress(progressTarget.id, progressDraft);
+                        setProgressTarget(null);
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    className="px-4 py-2 text-xs font-medium text-white bg-[#1F364D] rounded-lg disabled:opacity-60"
+                  >
+                    {saving ? 'Guardando...' : 'Guardar avance'}
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-[#B54708] self-center">
+                    Solo Profesor o Administrador pueden calificar módulos.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

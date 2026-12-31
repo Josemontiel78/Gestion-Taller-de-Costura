@@ -96,6 +96,37 @@ export function parseFriendlyFirestoreError(err: unknown): string {
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+
+export const ADMIN_EMAILS = [
+  'montielmarquezjoseeduardo@gmail.com',
+  'montielmarquez@gmail.com',
+  'kathyforever329@gmail.com',
+] as const;
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return ADMIN_EMAILS.some((e) => e.toLowerCase() === normalized);
+}
+
+/**
+ * Validates user-configurable external URLs (Mercado Pago, Instagram, Linktree)
+ * strictly allowing http:// and https:// schemes to prevent javascript:/data: injection.
+ */
+export function sanitizeSafeExternalUrl(raw?: string | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
 
 export interface AuthErrorInfo {
   code: string;
@@ -122,6 +153,46 @@ export function parseFriendlyAuthError(err: unknown): AuthErrorInfo {
       code: 'auth/unauthorized-domain',
       domain: hostname,
       message: `El dominio "${hostname || 'actual'}" aún no está autorizado en Firebase Authentication.`,
+    };
+  }
+  if (rawCode === 'auth/operation-not-allowed') {
+    return {
+      code: rawCode,
+      message: 'El método de acceso Correo/Contraseña aún no está habilitado en Firebase Console.',
+    };
+  }
+  if (
+    rawCode === 'auth/invalid-credential' ||
+    rawCode === 'auth/wrong-password' ||
+    rawCode === 'auth/user-not-found'
+  ) {
+    return {
+      code: rawCode,
+      message: 'Correo o contraseña incorrectos. Verifica tus datos o solicita restablecer la clave.',
+    };
+  }
+  if (rawCode === 'auth/email-already-in-use') {
+    return {
+      code: rawCode,
+      message: 'Este correo ya está registrado. Cambia a la pestaña "Ingresar" para acceder.',
+    };
+  }
+  if (rawCode === 'auth/weak-password') {
+    return {
+      code: rawCode,
+      message: 'La contraseña debe tener al menos 6 caracteres.',
+    };
+  }
+  if (rawCode === 'auth/invalid-email') {
+    return {
+      code: rawCode,
+      message: 'Ingresa un correo electrónico válido.',
+    };
+  }
+  if (rawCode === 'auth/too-many-requests') {
+    return {
+      code: rawCode,
+      message: 'Demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.',
     };
   }
   if (rawCode === 'auth/popup-blocked') {

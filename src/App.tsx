@@ -1,12 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
+import {
+  ExternalLink,
   GraduationCap,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Palette,
   RefreshCw,
   Scissors,
+  ShieldCheck,
   ShoppingBag,
   Users,
   WifiOff,
@@ -15,6 +27,7 @@ import {
   auth,
   AuthErrorInfo,
   googleProvider,
+  isAdminEmail,
   parseFriendlyAuthError,
   parseFriendlyFirestoreError,
 } from './lib/firebase';
@@ -23,13 +36,19 @@ import {
   commitIntegralImportPlan,
   createClient,
   createEnrollment,
+  createSupportTicket,
+  createWebOrder,
   createWorkOrder,
   deleteClientDoc,
   deleteCourseDoc,
   deleteCourseModuleDoc,
   deleteProductDoc,
   deleteServiceCatalogItem,
+  deleteSiteBanner,
   deleteStaffMember,
+  deleteSupportTicket,
+  deleteTeamAccessRequest,
+  deleteWebOrder,
   deleteWorkOrderDoc,
   loadAllWorkspaceData,
   mergeClients,
@@ -38,10 +57,23 @@ import {
   saveCourseModule,
   saveProduct,
   saveServiceCatalogItem,
+  saveSiteBanner,
+  saveSiteSettings,
   saveStaffMember,
   seedStarterData,
+  submitTeamAccessRequest,
+  subscribeAllTeamAccessRequests,
+  subscribeMyTeamAccess,
+  subscribePublicSiteSettings,
+  subscribePublicStorefront,
+  subscribeWorkspaceData,
+  syncAllPublicProjections,
   updateClient,
   updateEnrollmentPayment,
+  updateEnrollmentProgress,
+  updateSupportTicketStatus,
+  updateTeamAccessDecision,
+  updateWebOrderStatus,
   updateWorkOrder,
   updateWorkOrderNoticeDate,
 } from './lib/dataService';
@@ -53,12 +85,27 @@ import {
   CourseModule,
   Enrollment,
   ImportBatch,
+  ModuleEvaluation,
+  PaymentChoice,
   PaymentMethod,
   Product,
+  PublicCourse,
+  PublicProduct,
+  PublicService,
   Sale,
   ServiceCatalogItem,
+  SiteBanner,
+  SiteSettings,
   StaffMember,
+  StaffRole,
+  SupportTicket,
   TallerTab,
+  TeamAccessRequest,
+  TeamAccessStatus,
+  TicketStatus,
+  WebOrder,
+  WebOrderItemType,
+  WebOrderStatus,
   WorkOrder,
 } from './types/models';
 import { ASSETS } from './utils/formatters';
@@ -66,15 +113,18 @@ import { XlsmImportPlan } from './utils/xlsmImporter';
 import { BulkDeletePreview } from './components/BulkDeleteBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingAuth } from './components/LandingAuth';
+import { ClientPortalView } from './components/ClientPortalView';
 import { DashboardView } from './components/DashboardView';
 import { TallerView } from './components/TallerView';
 import { CoursesView } from './components/CoursesView';
 import { StoreView } from './components/StoreView';
 import { StaffView } from './components/StaffView';
+import { PortalManagerView } from './components/PortalManagerView';
 import { WorkOrderModal } from './components/WorkOrderModal';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { ImageWithFallback } from './components/ImageWithFallback';
 import { WhatsAppTemplateType } from './utils/whatsapp';
+import { getRolePermissions } from './utils/rbac';
 import {
   applyThemeToDocument,
   ATELIER_THEMES,
@@ -134,6 +184,14 @@ const NAV_ITEMS: {
     image: ASSETS.tiendaTelas,
     imageAlt: 'Insumos y equipo',
   },
+  {
+    id: 'portal',
+    label: 'Publicidad y Portal',
+    shortLabel: 'Portal',
+    icon: Megaphone,
+    image: ASSETS.hero,
+    imageAlt: 'Publicidad y portal comercial',
+  },
 ];
 
 function BastaLuApp() {
@@ -158,6 +216,56 @@ function BastaLuApp() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [siteBanners, setSiteBanners] = useState<SiteBanner[]>([]);
+  const [webOrders, setWebOrders] = useState<WebOrder[]>([]);
+  const [publicBanners, setPublicBanners] = useState<SiteBanner[]>([]);
+  const [publicProducts, setPublicProducts] = useState<PublicProduct[]>([]);
+  const [publicCourses, setPublicCourses] = useState<PublicCourse[]>([]);
+  const [publicServices, setPublicServices] = useState<PublicService[]>([]);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
+  const [myAccess, setMyAccess] = useState<TeamAccessRequest | null>(null);
+  const [accessChecked, setAccessChecked] = useState(false);
+  const [accessRequests, setAccessRequests] = useState<TeamAccessRequest[]>([]);
+
+  const isUserAdmin = Boolean(user && isAdminEmail(user.email));
+  const pendingAccessCount = accessRequests.filter((r) => r.status === 'Pendiente').length;
+  const isUserApproved = isUserAdmin || myAccess?.status === 'Aprobado';
+  const workspaceUid = isUserAdmin ? user?.uid || '' : myAccess?.workspaceOwnerId || '';
+
+  // Opción A: Commercial / Client Portal is the default entry at /
+  const [portalMode, setPortalMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const params = new URLSearchParams(window.location.search);
+    const wantsAdmin =
+      params.get('view') === 'admin' ||
+      params.get('panel') === '1' ||
+      window.location.hash.toLowerCase().includes('admin');
+    return !wantsAdmin;
+  });
+
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('basta_lu_active_profile_id') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (activeProfileId) {
+        localStorage.setItem('basta_lu_active_profile_id', activeProfileId);
+      } else {
+        localStorage.removeItem('basta_lu_active_profile_id');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeProfileId]);
+
+  const activeProfile = staff.find((s) => s.id === activeProfileId && s.active) || null;
+  const activePermissions = getRolePermissions(activeProfile?.role);
 
   // Modals
   const [otModalOpen, setOtModalOpen] = useState(false);
@@ -219,6 +327,9 @@ function BastaLuApp() {
         setSales(data.sales);
         setImportBatches(data.importBatches);
         setAuditLogs(data.auditLogs);
+        setSupportTickets(data.supportTickets);
+        setSiteBanners(data.siteBanners);
+        setWebOrders(data.webOrders);
         lastSyncTimestampRef.current = Date.now();
         const now = new Date();
         setLastSyncedAt(
@@ -244,22 +355,103 @@ function BastaLuApp() {
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
+      if (!u) {
+        setMyAccess(null);
+        setAccessRequests([]);
+        setAccessChecked(true);
+      }
     });
     return unsub;
   }, []);
 
+  // Listen to own team access approval doc for non-admin signed-in users
   useEffect(() => {
-    if (authReady && user?.uid) {
-      void refreshData(user.uid);
+    if (!authReady || !user?.uid) return;
+    if (isAdminEmail(user.email)) {
+      setAccessChecked(true);
+      return;
     }
-  }, [authReady, user?.uid, refreshData]);
+    setAccessChecked(false);
+    const unsub = subscribeMyTeamAccess(
+      user.uid,
+      (req) => {
+        setMyAccess(req);
+        setAccessChecked(true);
+      },
+      () => {
+        setAccessChecked(true);
+      }
+    );
+    return () => unsub();
+  }, [authReady, user?.uid, user?.email]);
+
+  // Admin-only listener for pending/approved team access requests
+  useEffect(() => {
+    if (!authReady || !user?.uid || !isUserAdmin) {
+      setAccessRequests([]);
+      return;
+    }
+    const unsub = subscribeAllTeamAccessRequests(setAccessRequests, () => {});
+    return () => unsub();
+  }, [authReady, user?.uid, isUserAdmin]);
+
+  // Real-time Firestore synchronization (ONLY attached once user is approved by Admin!)
+  useEffect(() => {
+    if (!authReady || !user?.uid || !isUserApproved || !workspaceUid) return;
+    setSyncStatus('syncing');
+    const unsubscribe = subscribeWorkspaceData(workspaceUid, {
+      onClients: setClients,
+      onStaff: setStaff,
+      onWorkOrders: setWorkOrders,
+      onServiceCatalog: setServiceCatalog,
+      onCourses: setCourses,
+      onCourseModules: setCourseModules,
+      onEnrollments: setEnrollments,
+      onProducts: setProducts,
+      onSales: setSales,
+      onImportBatches: setImportBatches,
+      onAuditLogs: setAuditLogs,
+      onSupportTickets: setSupportTickets,
+      onSiteBanners: setSiteBanners,
+      onWebOrders: setWebOrders,
+      onSyncPulse: () => {
+        lastSyncTimestampRef.current = Date.now();
+        const now = new Date();
+        setLastSyncedAt(
+          `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+        );
+        setSyncStatus('synced');
+      },
+      onError: (err) => {
+        setSyncStatus('error');
+        showToast(parseFriendlyFirestoreError(err));
+      },
+    });
+    return () => unsubscribe();
+  }, [authReady, user?.uid, isUserApproved, workspaceUid, showToast]);
+
+  // Public storefront & payment/social settings listeners (zero PII/costs/secrets)
+  useEffect(() => {
+    const unsubscribe = subscribePublicStorefront({
+      onBanners: setPublicBanners,
+      onProducts: setPublicProducts,
+      onCourses: setPublicCourses,
+      onServices: setPublicServices,
+      onError: () => {},
+    });
+    const unsubSettings = subscribePublicSiteSettings(setSiteSettings, () => {});
+    return () => {
+      unsubscribe();
+      unsubSettings();
+    };
+  }, []);
 
   // Multi-device & multi-network auto-sync (throttled to respect Firestore read quota)
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      if (user?.uid) {
-        void refreshData(user.uid, { silent: true });
+      if (isUserApproved && workspaceUid) {
+        void refreshData(workspaceUid, { silent: true });
       } else {
         setSyncStatus('idle');
       }
@@ -269,11 +461,11 @@ function BastaLuApp() {
       setSyncStatus('offline');
     };
     const handleVisibilityOrFocus = () => {
-      if (!user?.uid) return;
+      if (!isUserApproved || !workspaceUid) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const elapsed = Date.now() - lastSyncTimestampRef.current;
       if (elapsed >= 30_000) {
-        void refreshData(user.uid, { silent: true });
+        void refreshData(workspaceUid, { silent: true });
       }
     };
 
@@ -287,18 +479,95 @@ function BastaLuApp() {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [user?.uid, refreshData]);
+  }, [isUserApproved, workspaceUid, refreshData]);
 
   const handleSignIn = async () => {
     setAuthError(null);
     setAuthLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
+      setPortalMode(false);
     } catch (err) {
       setAuthError(parseFriendlyAuthError(err));
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      setPortalMode(false);
+    } catch (err) {
+      setAuthError(parseFriendlyAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleEmailRegister = async (input: {
+    fullName: string;
+    email: string;
+    password: string;
+    requestedRole: StaffRole;
+  }) => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, input.email, input.password);
+      await updateProfile(cred.user, { displayName: input.fullName }).catch(() => {});
+      await submitTeamAccessRequest(cred.user.uid, {
+        email: input.email,
+        fullName: input.fullName,
+        requestedRole: input.requestedRole,
+      });
+      setPortalMode(false);
+      showToast('Solicitud enviada. Espera la autorización del administrador.');
+    } catch (err) {
+      setAuthError(parseFriendlyAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (email: string): Promise<string> => {
+    await sendPasswordResetEmail(auth, email);
+    return `Te enviamos un enlace para restablecer tu contraseña a ${email}. Revisa también la carpeta de spam.`;
+  };
+
+  const handleDecideAccess = async (
+    reqUid: string,
+    status: TeamAccessStatus,
+    assignedRole: StaffRole
+  ) => {
+    if (!user?.uid || !isUserAdmin) return;
+    await updateTeamAccessDecision(reqUid, {
+      status,
+      assignedRole,
+      workspaceOwnerId: status === 'Aprobado' ? user.uid : '',
+    });
+    showToast(
+      status === 'Aprobado'
+        ? `Acceso autorizado como ${assignedRole}.`
+        : 'Solicitud rechazada o revocada.'
+    );
+  };
+
+  const handleDeleteAccessRequest = async (reqUid: string) => {
+    if (!isUserAdmin) return;
+    await deleteTeamAccessRequest(reqUid);
+    showToast('Solicitud eliminada.');
+  };
+
+  const handleSaveSiteSettings = async (
+    input: Omit<SiteSettings, 'ownerId' | 'updatedAtISO'>
+  ) => {
+    if (!workspaceUid) return;
+    const saved = await saveSiteSettings(workspaceUid, input);
+    setSiteSettings(saved);
+    showToast('Pagos y redes sociales actualizados.');
   };
 
   const handleSignOut = async () => {
@@ -317,6 +586,9 @@ function BastaLuApp() {
     setSales([]);
     setImportBatches([]);
     setAuditLogs([]);
+    setSupportTickets([]);
+    setSiteBanners([]);
+    setWebOrders([]);
   };
 
   const handleNavigate = (next: AppSection, tab?: TallerTab) => {
@@ -324,12 +596,22 @@ function BastaLuApp() {
     if (tab) setTallerTab(tab);
   };
 
+  const openAccessApprovals = () => {
+    handleNavigate('equipo');
+    setTimeout(() => {
+      document.getElementById('solicitudes-acceso')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 120);
+  };
+
   const handleSeedDemo = async () => {
-    if (!user) return;
+    if (!workspaceUid) return;
     setSeeding(true);
     try {
-      await seedStarterData(user.uid);
-      await refreshData(user.uid);
+      await seedStarterData(workspaceUid);
+      await refreshData(workspaceUid);
       showToast('Datos de ejemplo cargados en BASTA LU.');
     } finally {
       setSeeding(false);
@@ -345,8 +627,8 @@ function BastaLuApp() {
     notes: string;
     createdAtDate: string;
   }) => {
-    if (!user) return;
-    const created = await createClient(user.uid, input);
+    if (!workspaceUid) return;
+    const created = await createClient(workspaceUid, input);
     setClients((prev) => [created, ...prev]);
     showToast(`Cliente ${created.code} creado.`);
   };
@@ -356,8 +638,8 @@ function BastaLuApp() {
     phoneRaw: string;
     rut: string;
   }): Promise<Client> => {
-    if (!user) throw new Error('Sesión expirada');
-    const created = await createClient(user.uid, {
+    if (!workspaceUid) throw new Error('Sesión expirada');
+    const created = await createClient(workspaceUid, {
       ...input,
       email: '',
       notes: '',
@@ -401,8 +683,8 @@ function BastaLuApp() {
   const handleSaveStaff = async (
     input: Omit<StaffMember, 'id' | 'ownerId' | 'code'> & { id?: string; code?: string }
   ) => {
-    if (!user) return;
-    const saved = await saveStaffMember(user.uid, input);
+    if (!workspaceUid) return;
+    const saved = await saveStaffMember(workspaceUid, input);
     setStaff((prev) => {
       const exists = prev.some((s) => s.id === saved.id);
       return exists ? prev.map((s) => (s.id === saved.id ? saved : s)) : [saved, ...prev];
@@ -438,7 +720,7 @@ function BastaLuApp() {
   const handleMergeClients = async (source: Client, target: Client) => {
     const related = workOrders.filter((o) => o.clientId === source.id);
     await mergeClients(source, target, related);
-    if (user) await refreshData(user.uid);
+    if (workspaceUid) await refreshData(workspaceUid);
     showToast(`Clientes fusionados en ${target.code}.`);
   };
 
@@ -458,7 +740,7 @@ function BastaLuApp() {
     >,
     editingId?: string
   ): Promise<WorkOrder> => {
-    if (!user) throw new Error('Sesión no iniciada');
+    if (!workspaceUid) throw new Error('Sesión no iniciada');
     if (editingId) {
       const patch = await updateWorkOrder(editingId, payload);
       let updated!: WorkOrder;
@@ -474,7 +756,7 @@ function BastaLuApp() {
       showToast(`Orden ${updated?.code || ''} actualizada.`);
       return updated;
     }
-    const created = await createWorkOrder(user.uid, payload);
+    const created = await createWorkOrder(workspaceUid, payload);
     setWorkOrders((prev) => [created, ...prev]);
     showToast(`Orden ${created.code} registrada.`);
     return created;
@@ -502,8 +784,8 @@ function BastaLuApp() {
   const handleSaveServiceItem = async (
     item: Omit<ServiceCatalogItem, 'id' | 'ownerId'> & { id?: string }
   ) => {
-    if (!user) return;
-    const saved = await saveServiceCatalogItem(user.uid, item);
+    if (!workspaceUid) return;
+    const saved = await saveServiceCatalogItem(workspaceUid, item);
     setServiceCatalog((prev) => {
       const exists = prev.some((x) => x.id === saved.id);
       const next = exists ? prev.map((x) => (x.id === saved.id ? saved : x)) : [...prev, saved];
@@ -524,15 +806,20 @@ function BastaLuApp() {
     onProgress?: (label: string, current: number, total: number) => void
   ): Promise<ImportBatch> => {
     if (!user) throw new Error('Sesión no iniciada');
+    if (activeProfile && !activePermissions.canImportExcel) {
+      const msg = `El perfil "${activeProfile.role}" no tiene permiso para importar planillas. Cambia a Administrador.`;
+      showToast(msg);
+      throw new Error(msg);
+    }
     try {
       const batch = await commitIntegralImportPlan(
-        user.uid,
+        workspaceUid,
         plan,
         user.email || '',
         workOrders.map((o) => o.code),
         onProgress
       );
-      await refreshData(user.uid, { silent: true });
+      await refreshData(workspaceUid, { silent: true });
       showToast(
         `Importación completada: ${batch.ordersCreated} OT, ${batch.clientsCreated} clientes (${batch.unlinkedCount} sin asociar).`
       );
@@ -545,9 +832,13 @@ function BastaLuApp() {
 
   // --- Bulk Delete with Dependency Handling & Audit Log ---
   const handleBulkDeleteClients = async (preview: BulkDeletePreview, reason: string) => {
-    if (!user) return;
+    if (!user || !workspaceUid) return;
+    if (activeProfile && !activePermissions.canBulkDelete) {
+      showToast(`El perfil "${activeProfile.role}" no tiene permiso de borrado por lotes. Cambia a Administrador.`);
+      return;
+    }
     try {
-      const res = await bulkDeleteEntities(user.uid, {
+      const res = await bulkDeleteEntities(workspaceUid, {
         entityType: 'clients',
         mode: preview.mode,
         ids: preview.ids,
@@ -556,7 +847,7 @@ function BastaLuApp() {
         reason,
         userEmail: user.email || '',
       });
-      await refreshData(user.uid, { silent: true });
+      await refreshData(workspaceUid, { silent: true });
       showToast(
         res.dependentCount > 0
           ? `Eliminados ${res.deletedCount} clientes y ${res.dependentCount} OT relacionadas.`
@@ -569,9 +860,13 @@ function BastaLuApp() {
   };
 
   const handleBulkDeleteOrders = async (preview: BulkDeletePreview, reason: string) => {
-    if (!user) return;
+    if (!user || !workspaceUid) return;
+    if (activeProfile && !activePermissions.canBulkDelete) {
+      showToast(`El perfil "${activeProfile.role}" no tiene permiso de borrado por lotes. Cambia a Administrador.`);
+      return;
+    }
     try {
-      const res = await bulkDeleteEntities(user.uid, {
+      const res = await bulkDeleteEntities(workspaceUid, {
         entityType: 'workOrders',
         mode: preview.mode,
         ids: preview.ids,
@@ -579,7 +874,7 @@ function BastaLuApp() {
         reason,
         userEmail: user.email || '',
       });
-      await refreshData(user.uid, { silent: true });
+      await refreshData(workspaceUid, { silent: true });
       showToast(`Eliminadas ${res.deletedCount} órdenes de trabajo.`);
     } catch (err) {
       showToast(parseFriendlyFirestoreError(err));
@@ -591,8 +886,8 @@ function BastaLuApp() {
   const handleSaveCourse = async (
     input: Omit<Course, 'id' | 'ownerId' | 'code'> & { id?: string; code?: string }
   ) => {
-    if (!user) return;
-    const saved = await saveCourse(user.uid, input);
+    if (!workspaceUid) return;
+    const saved = await saveCourse(workspaceUid, input);
     setCourses((prev) => {
       const exists = prev.some((c) => c.id === saved.id);
       return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
@@ -611,8 +906,8 @@ function BastaLuApp() {
   const handleSaveCourseModule = async (
     input: Omit<CourseModule, 'id' | 'ownerId'> & { id?: string }
   ) => {
-    if (!user) return;
-    const saved = await saveCourseModule(user.uid, input);
+    if (!workspaceUid) return;
+    const saved = await saveCourseModule(workspaceUid, input);
     setCourseModules((prev) => {
       const exists = prev.some((m) => m.id === saved.id);
       const next = exists ? prev.map((m) => (m.id === saved.id ? saved : m)) : [...prev, saved];
@@ -633,6 +928,7 @@ function BastaLuApp() {
     course: Course,
     input: {
       studentName: string;
+      studentRut?: string;
       studentPhone: string;
       clientId: string;
       selectedModules?: string;
@@ -641,8 +937,8 @@ function BastaLuApp() {
       notes: string;
     }
   ) => {
-    if (!user) return;
-    const { enrollment, nextEnrolledCount } = await createEnrollment(user.uid, course, input);
+    if (!workspaceUid) return;
+    const { enrollment, nextEnrolledCount } = await createEnrollment(workspaceUid, course, input);
     setEnrollments((prev) => [enrollment, ...prev]);
     setCourses((prev) =>
       prev.map((c) =>
@@ -668,12 +964,111 @@ function BastaLuApp() {
     showToast('Pago de curso actualizado.');
   };
 
+  const handleUpdateEnrollmentProgress = async (
+    id: string,
+    moduleProgress: Record<string, ModuleEvaluation>
+  ) => {
+    const sanitized = await updateEnrollmentProgress(id, moduleProgress);
+    setEnrollments((prev) => prev.map((e) => (e.id === id ? { ...e, moduleProgress: sanitized } : e)));
+    showToast('Avance y evaluación guardados.');
+  };
+
+  const storeOwnerId =
+    workspaceUid ||
+    publicBanners[0]?.ownerId ||
+    publicProducts[0]?.ownerId ||
+    publicCourses[0]?.ownerId ||
+    publicServices[0]?.ownerId ||
+    siteSettings?.ownerId ||
+    '';
+
+  // --- Support Tickets (Chatbot Escalation — works for both public portal & team) ---
+  const handleCreateSupportTicket = async (input: {
+    clientName: string;
+    clientPhone: string;
+    otCode?: string;
+    question: string;
+  }) => {
+    if (!storeOwnerId) return;
+    await createSupportTicket(storeOwnerId, {
+      ...input,
+      channel: 'portal_chatbot',
+    });
+    showToast('Consulta derivada al equipo en tiempo real.');
+  };
+
+  const handleUpdateTicketStatus = async (id: string, status: TicketStatus) => {
+    await updateSupportTicketStatus(id, status, activeProfile?.fullName || user?.displayName || '');
+    showToast(`Consulta marcada como "${status}".`);
+  };
+
+  const handleDeleteTicket = async (id: string) => {
+    await deleteSupportTicket(id);
+    showToast('Notificación eliminada.');
+  };
+
+  // --- Portal Banners, Web Orders & Public Catalog Sync ---
+  const handleSaveBanner = async (
+    input: Omit<SiteBanner, 'id' | 'ownerId'> & { id?: string }
+  ) => {
+    if (!workspaceUid) return;
+    const saved = await saveSiteBanner(workspaceUid, input);
+    setSiteBanners((prev) => {
+      const exists = prev.some((b) => b.id === saved.id);
+      const next = exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
+      return next.sort((a, b) => a.orderNum - b.orderNum);
+    });
+    showToast(input.id ? 'Banner actualizado.' : 'Banner publicado en el portal.');
+  };
+
+  const handleDeleteBanner = async (id: string) => {
+    await deleteSiteBanner(id);
+    setSiteBanners((prev) => prev.filter((b) => b.id !== id));
+    showToast('Banner eliminado.');
+  };
+
+  const handleCreateWebOrder = async (input: {
+    clientName: string;
+    clientPhone: string;
+    clientRut?: string;
+    itemType: WebOrderItemType;
+    itemId: string;
+    itemName: string;
+    quantity: number;
+    unitPrice: number;
+    paymentChoice?: PaymentChoice;
+    notes: string;
+  }): Promise<WebOrder | null> => {
+    if (!storeOwnerId) return null;
+    const created = await createWebOrder(storeOwnerId, input);
+    showToast(`Solicitud ${created.code} enviada al equipo.`);
+    return created;
+  };
+
+  const handleUpdateWebOrderStatus = async (id: string, status: WebOrderStatus) => {
+    await updateWebOrderStatus(id, status);
+    setWebOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+    showToast(`Solicitud marcada como "${status}".`);
+  };
+
+  const handleDeleteWebOrder = async (id: string) => {
+    await deleteWebOrder(id);
+    setWebOrders((prev) => prev.filter((o) => o.id !== id));
+    showToast('Solicitud eliminada.');
+  };
+
+  const handleSyncPublicCatalog = async () => {
+    const res = await syncAllPublicProjections(products, courses, serviceCatalog);
+    showToast('Catálogo público sincronizado en tiempo real.');
+    return res;
+  };
+
   // --- Store ---
   const handleSaveProduct = async (
     input: Omit<Product, 'id' | 'ownerId'> & { id?: string }
   ) => {
-    if (!user) return;
-    const saved = await saveProduct(user.uid, input);
+    if (!workspaceUid) return;
+    const saved = await saveProduct(workspaceUid, input);
     setProducts((prev) => {
       const exists = prev.some((p) => p.id === saved.id);
       const next = exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [...prev, saved];
@@ -697,11 +1092,12 @@ function BastaLuApp() {
       clientPhone: string;
       sellerId?: string;
       sellerName?: string;
+      sellerRole?: string;
       notes: string;
     }
   ): Promise<Sale> => {
-    if (!user) throw new Error('Sesión no iniciada');
-    const { sale, nextStock } = await registerSale(user.uid, product, input);
+    if (!workspaceUid) throw new Error('Sesión no iniciada');
+    const { sale, nextStock } = await registerSale(workspaceUid, product, input);
     setSales((prev) => [sale, ...prev]);
     setProducts((prev) =>
       prev.map((p) => (p.id === product.id ? { ...p, stock: nextStock } : p))
@@ -718,12 +1114,45 @@ function BastaLuApp() {
     );
   }
 
-  if (!user) {
+  // Opción A: Primary Commercial / Client Portal (default landing, zero login required)
+  if (portalMode) {
+    return (
+      <ClientPortalView
+        banners={isUserApproved && siteBanners.length > 0 ? siteBanners : publicBanners}
+        publicProducts={publicProducts}
+        publicCourses={publicCourses}
+        publicServices={publicServices}
+        workOrders={isUserApproved ? workOrders : []}
+        products={isUserApproved ? products : []}
+        sales={isUserApproved ? sales : []}
+        courses={isUserApproved ? courses : []}
+        courseModules={isUserApproved ? courseModules : []}
+        enrollments={isUserApproved ? enrollments : []}
+        serviceCatalog={isUserApproved ? serviceCatalog : []}
+        siteSettings={siteSettings}
+        isAuthenticated={isUserApproved}
+        canCreateWebOrder={Boolean(storeOwnerId)}
+        onEnterTeamPanel={() => setPortalMode(false)}
+        onCreateWebOrder={storeOwnerId ? handleCreateWebOrder : undefined}
+        onCreateSupportTicket={storeOwnerId ? handleCreateSupportTicket : undefined}
+      />
+    );
+  }
+
+  if (!user || !isUserApproved) {
     return (
       <LandingAuth
         onSignIn={handleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailRegister={handleEmailRegister}
+        onResetPassword={handleResetPassword}
+        onOpenPortal={() => setPortalMode(true)}
         loading={authLoading}
         error={authError}
+        signedInEmail={user?.email || null}
+        pendingAccess={myAccess}
+        accessLoading={Boolean(user && !accessChecked)}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -811,10 +1240,37 @@ function BastaLuApp() {
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.id === 'equipo' && isUserAdmin && pendingAccessCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F59E0B] text-white shrink-0">
+                    {pendingAccessCount}
+                  </span>
+                )}
               </button>
             );
           })}
+
+          {isUserAdmin && (
+            <button
+              type="button"
+              onClick={openAccessApprovals}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 mt-2 rounded-lg text-xs font-semibold transition-colors border ${
+                sidebarStyle === 'solid'
+                  ? 'border-amber-300/40 bg-amber-400/15 text-amber-100 hover:bg-amber-400/25'
+                  : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] hover:bg-[#FEF0C7]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span className="truncate">Autorizar accesos</span>
+              </span>
+              {pendingAccessCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B54708] text-white shrink-0">
+                  {pendingAccessCount}
+                </span>
+              )}
+            </button>
+          )}
         </nav>
 
         {/* Theme & Menu Color Selector */}
@@ -873,25 +1329,80 @@ function BastaLuApp() {
             sidebarStyle === 'solid' ? 'border-white/15' : 'border-[#F0EDE7]'
           }`}
         >
-          <div className="px-2">
-            <p
-              className={`text-xs font-medium truncate ${
-                sidebarStyle === 'solid' ? 'text-white' : 'text-[#1C1F26]'
-              }`}
-            >
-              {user.displayName || 'Taller BASTA LU'}
-            </p>
-            <p
-              className={`text-[11px] truncate ${
-                sidebarStyle === 'solid' ? 'text-white/70' : 'text-[#5B616E]'
-              }`}
-            >
-              {user.email}
-            </p>
+          {/* Active Profile Selector */}
+          <div className="px-1 space-y-1.5">
+            <div className="flex items-center gap-2">
+              {activeProfile?.photoUrl ? (
+                <img
+                  src={activeProfile.photoUrl}
+                  alt={activeProfile.fullName}
+                  className="w-7 h-7 rounded-full object-cover border border-white/30 shrink-0"
+                />
+              ) : (
+                <div
+                  className={`w-7 h-7 rounded-full text-[10px] font-semibold flex items-center justify-center shrink-0 ${
+                    sidebarStyle === 'solid'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#1F364D] text-white'
+                  }`}
+                >
+                  {(activeProfile?.fullName || user.displayName || 'BL').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p
+                  className={`text-xs font-medium truncate ${
+                    sidebarStyle === 'solid' ? 'text-white' : 'text-[#1C1F26]'
+                  }`}
+                >
+                  {activeProfile?.fullName || user.displayName || 'Administrador'}
+                </p>
+                <p
+                  className={`text-[10px] truncate ${
+                    sidebarStyle === 'solid' ? 'text-white/70' : 'text-[#5B616E]'
+                  }`}
+                >
+                  {activeProfile?.role || 'Administrador · Cuenta principal'}
+                </p>
+              </div>
+            </div>
+            {staff.some((s) => s.active) && (
+              <select
+                value={activeProfileId}
+                onChange={(e) => setActiveProfileId(e.target.value)}
+                aria-label="Cambiar perfil activo"
+                className={`w-full px-2 py-1 text-[11px] rounded-md border focus:outline-none ${
+                  sidebarStyle === 'solid'
+                    ? 'bg-white/12 text-white border-white/20 [&>option]:text-[#1C1F26]'
+                    : 'bg-[#F8F7F4] text-[#1C1F26] border-[#E5E2DC]'
+                }`}
+              >
+                <option value="">Cuenta principal (Admin)</option>
+                {staff.filter((s) => s.active).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.fullName} · {s.role}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+
           <button
             type="button"
-            onClick={() => void refreshData(user.uid, { silent: true, manual: true })}
+            onClick={() => setPortalMode(true)}
+            className={`w-full flex items-center gap-2 px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors ${
+              sidebarStyle === 'solid'
+                ? 'text-white/90 bg-white/10 hover:bg-white/20'
+                : 'text-[#1F364D] bg-[#F8F7F4] border border-[#E5E2DC] hover:bg-[#F0EDE7]'
+            }`}
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Portal de Clientes
+          </button>
+
+          <button
+            type="button"
+            onClick={() => workspaceUid && void refreshData(workspaceUid, { silent: true, manual: true })}
             disabled={syncStatus === 'syncing'}
             title="Traer los últimos cambios guardados desde otros dispositivos"
             className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors disabled:opacity-60 ${
@@ -915,7 +1426,7 @@ function BastaLuApp() {
                   ? 'Sincronizando...'
                   : syncStatus === 'error'
                   ? 'Reintentar'
-                  : 'Sincronizar'}
+                  : 'En tiempo real'}
               </span>
             </span>
             {isOnline && lastSyncedAt && syncStatus !== 'syncing' && (
@@ -971,9 +1482,29 @@ function BastaLuApp() {
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0 relative">
+          {isUserAdmin && (
+            <button
+              type="button"
+              onClick={openAccessApprovals}
+              className={`relative p-1.5 rounded-lg transition-colors ${
+                sidebarStyle === 'solid'
+                  ? 'text-amber-200 hover:bg-white/15'
+                  : 'text-[#B54708] hover:bg-[#FFFAEB]'
+              }`}
+              aria-label="Autorizar accesos del equipo"
+              title="Autorizar accesos del equipo"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              {pendingAccessCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#B42318] text-white text-[9px] font-bold flex items-center justify-center">
+                  {pendingAccessCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => void refreshData(user.uid, { silent: true, manual: true })}
+            onClick={() => workspaceUid && void refreshData(workspaceUid, { silent: true, manual: true })}
             disabled={syncStatus === 'syncing'}
             className={`p-1.5 rounded-lg transition-colors disabled:opacity-60 ${
               sidebarStyle === 'solid' ? 'text-white/85 hover:bg-white/15' : 'text-[#5B616E] hover:bg-[#F0EDE7]'
@@ -1071,6 +1602,23 @@ function BastaLuApp() {
           </div>
         ) : (
           <>
+            {isUserAdmin && pendingAccessCount > 0 && section !== 'equipo' && (
+              <div className="mb-5 px-4 py-3 rounded-xl bg-[#FFFAEB] border border-[#FEDF89] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#93370D]">
+                  <ShieldCheck className="w-5 h-5 shrink-0 text-[#B54708]" />
+                  <span>
+                    Tienes <strong>{pendingAccessCount}</strong> solicitud(es) de ingreso al equipo esperando tu autorización.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={openAccessApprovals}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#B54708] text-white text-xs font-semibold hover:bg-[#93370D] shrink-0 self-start sm:self-auto"
+                >
+                  Revisar y aprobar →
+                </button>
+              </div>
+            )}
             {section === 'panel' && (
               <DashboardView
                 clients={clients}
@@ -1081,10 +1629,12 @@ function BastaLuApp() {
                 products={products}
                 sales={sales}
                 importBatches={importBatches}
+                supportTickets={supportTickets}
                 seeding={seeding}
                 heroImage={activeTheme.heroImage}
                 onSeedDemo={handleSeedDemo}
                 onNavigate={handleNavigate}
+                onOpenPortal={() => setPortalMode(true)}
                 onNewOrder={() => {
                   setEditingOrder(null);
                   setOtModalOpen(true);
@@ -1102,6 +1652,8 @@ function BastaLuApp() {
                   setWaTemplate(tpl || 'recepcion');
                   setWaOrder(order);
                 }}
+                onUpdateTicketStatus={handleUpdateTicketStatus}
+                onDeleteTicket={handleDeleteTicket}
               />
             )}
 
@@ -1151,12 +1703,14 @@ function BastaLuApp() {
                 enrollments={enrollments}
                 clients={clients}
                 staff={staff}
+                canGradeModules={!activeProfile || activePermissions.canGradeModules}
                 onSaveCourse={handleSaveCourse}
                 onDeleteCourse={handleDeleteCourse}
                 onSaveCourseModule={handleSaveCourseModule}
                 onDeleteCourseModule={handleDeleteCourseModule}
                 onCreateEnrollment={handleCreateEnrollment}
                 onUpdateEnrollmentPayment={handleUpdateEnrollmentPayment}
+                onUpdateEnrollmentProgress={handleUpdateEnrollmentProgress}
               />
             )}
 
@@ -1165,6 +1719,8 @@ function BastaLuApp() {
                 products={products}
                 sales={sales}
                 staff={staff}
+                activeProfile={activeProfile}
+                canUpdatePrices={!activeProfile || activePermissions.canUpdatePrices}
                 onSaveProduct={handleSaveProduct}
                 onDeleteProduct={handleDeleteProduct}
                 onRegisterSale={handleRegisterSale}
@@ -1177,8 +1733,37 @@ function BastaLuApp() {
                 workOrders={workOrders}
                 courses={courses}
                 sales={sales}
+                activeProfileId={activeProfileId}
+                isAdmin={isUserAdmin}
+                accessRequests={accessRequests}
+                onDecideAccess={handleDecideAccess}
+                onDeleteAccessRequest={handleDeleteAccessRequest}
+                onSelectActiveProfile={(id) => {
+                  setActiveProfileId(id);
+                  const chosen = staff.find((s) => s.id === id);
+                  if (chosen) showToast(`Perfil activo: ${chosen.fullName} (${chosen.role})`);
+                }}
                 onSaveStaff={handleSaveStaff}
                 onDeleteStaff={handleDeleteStaff}
+              />
+            )}
+
+            {section === 'portal' && (
+              <PortalManagerView
+                banners={siteBanners}
+                webOrders={webOrders}
+                products={products}
+                courses={courses}
+                serviceCatalog={serviceCatalog}
+                siteSettings={siteSettings}
+                canManageBanners={!activeProfile || activePermissions.canManageBanners}
+                onSaveBanner={handleSaveBanner}
+                onDeleteBanner={handleDeleteBanner}
+                onSaveSiteSettings={handleSaveSiteSettings}
+                onUpdateWebOrderStatus={handleUpdateWebOrderStatus}
+                onDeleteWebOrder={handleDeleteWebOrder}
+                onSyncPublicCatalog={handleSyncPublicCatalog}
+                onOpenPortal={() => setPortalMode(true)}
               />
             )}
           </>
@@ -1186,7 +1771,7 @@ function BastaLuApp() {
       </main>
 
       {/* Mobile & Tablet Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-sm border-t border-[#E5E2DC] grid grid-cols-5 px-1 pt-1.5 pb-safe">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-sm border-t border-[#E5E2DC] grid grid-cols-6 px-1 pt-1.5 pb-safe">
         {NAV_ITEMS.map((item) => {
           const active = section === item.id;
           return (
@@ -1199,7 +1784,7 @@ function BastaLuApp() {
               }`}
             >
               <div
-                className={`w-6 h-6 sm:w-7 sm:h-7 rounded-md overflow-hidden mb-0.5 ${
+                className={`relative w-6 h-6 sm:w-7 sm:h-7 rounded-md overflow-hidden mb-0.5 ${
                   active
                     ? 'ring-2 ring-[#1F364D] ring-offset-1'
                     : 'border border-[#E5E2DC] opacity-80'
@@ -1210,6 +1795,11 @@ function BastaLuApp() {
                   alt={item.imageAlt}
                   className="w-full h-full object-cover"
                 />
+                {item.id === 'equipo' && isUserAdmin && pendingAccessCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#B42318] text-white text-[9px] font-bold flex items-center justify-center">
+                    {pendingAccessCount}
+                  </span>
+                )}
               </div>
               {item.shortLabel}
             </button>
@@ -1223,6 +1813,7 @@ function BastaLuApp() {
         editingOrder={editingOrder}
         clients={clients}
         staff={staff}
+        activeProfileId={activeProfileId}
         serviceCatalog={serviceCatalog}
         onClose={() => setOtModalOpen(false)}
         onQuickCreateClient={handleQuickCreateClient}

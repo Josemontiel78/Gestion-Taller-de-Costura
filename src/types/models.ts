@@ -39,12 +39,18 @@ export type ProductLine = 'Telas y Accesorios' | 'Ropa Reciclada';
 
 export type EnrollmentPayStatus = 'Pagado' | 'Abono' | 'Pendiente';
 
-export type StaffRole = 'Vendedor' | 'Profesor' | 'Costurera / Técnico' | 'Administrador';
+export type StaffRole =
+  | 'Vendedor'
+  | 'Profesor'
+  | 'Costurera / Técnico'
+  | 'Mantenimiento'
+  | 'Administrador';
 
 export const STAFF_ROLES: StaffRole[] = [
   'Vendedor',
   'Profesor',
   'Costurera / Técnico',
+  'Mantenimiento',
   'Administrador',
 ];
 
@@ -192,6 +198,7 @@ export interface StaffMember {
   commissionPct: number;
   active: boolean;
   notes: string;
+  photoUrl?: string;
 }
 
 export interface WorkOrderItem {
@@ -218,12 +225,14 @@ export interface WorkOrder {
   clientPhone: string;
   assignedStaffId?: string;
   assignedStaffName?: string;
+  assignedStaffRole?: string;
   serviceAxis?: ServiceAxis;
   unlinkedReason?: UnlinkReason | '';
   importBatchId?: string;
   sourceSheet?: string;
   sourceRow?: number;
   machineInfo?: string;
+  evidencePhotos?: string[];
   entryDate: string;
   dueDate: string;
   status: OrderStatus;
@@ -284,6 +293,12 @@ export interface CourseModule {
   active: boolean;
 }
 
+export interface ModuleEvaluation {
+  completed: boolean;
+  grade?: string;
+  note?: string;
+}
+
 export interface Enrollment {
   id: string;
   ownerId: string;
@@ -291,12 +306,14 @@ export interface Enrollment {
   courseTitle: string;
   selectedModules?: string;
   studentName: string;
+  studentRut?: string;
   studentPhone: string;
   clientId: string;
   totalFee: number;
   amountPaid: number;
   paymentStatus: EnrollmentPayStatus;
   notes: string;
+  moduleProgress?: Record<string, ModuleEvaluation>;
 }
 
 export interface Product {
@@ -313,6 +330,7 @@ export interface Product {
   price: number;
   sizeOrMeasure: string;
   imageKey: string;
+  photoUrl?: string;
   active: boolean;
   importBatchId?: string;
   originSource?: TextileOriginSource;
@@ -337,6 +355,7 @@ export interface Sale {
   clientPhone: string;
   sellerId?: string;
   sellerName?: string;
+  sellerRole?: string;
   saleDate: string;
   notes: string;
 }
@@ -394,5 +413,139 @@ export interface AuditLogEntry {
   createdAtISO: string;
 }
 
-export type AppSection = 'panel' | 'taller' | 'cursos' | 'tienda' | 'equipo';
+export type TicketStatus = 'Pendiente' | 'En atención' | 'Resuelta';
+
+export interface SupportTicket {
+  id: string;
+  ownerId: string;
+  clientName: string;
+  clientPhone: string;
+  otCode?: string;
+  question: string;
+  channel: 'portal_chatbot' | 'whatsapp';
+  status: TicketStatus;
+  assignedStaffName?: string;
+  replyNote?: string;
+  createdAtISO: string;
+}
+
+export type BannerCtaTab = 'catalogo' | 'cursos' | 'servicios' | 'seguimiento' | 'avance';
+
+export interface SiteBanner {
+  id: string;
+  ownerId: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  ctaLabel: string;
+  ctaTab: BannerCtaTab;
+  imageKey: string;
+  photoUrl?: string;
+  active: boolean;
+  orderNum: number;
+}
+
+export type WebOrderItemType = 'producto' | 'curso' | 'servicio';
+export type WebOrderStatus = 'Recibida' | 'Confirmada' | 'Entregada' | 'Cancelada';
+export type PaymentChoice = 'mercado_pago' | 'transferencia' | 'coordinar';
+
+export interface WebOrder {
+  id: string;
+  ownerId: string;
+  code: string;
+  clientName: string;
+  clientPhone: string;
+  clientRut?: string;
+  itemType: WebOrderItemType;
+  itemId: string;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  paymentChoice?: PaymentChoice;
+  notes: string;
+  status: WebOrderStatus;
+  createdAtISO: string;
+}
+
+export type TeamAccessStatus = 'Pendiente' | 'Aprobado' | 'Rechazado';
+
+export interface TeamAccessRequest {
+  id: string;
+  uid: string;
+  email: string;
+  fullName: string;
+  requestedRole: StaffRole;
+  assignedRole: StaffRole;
+  status: TeamAccessStatus;
+  workspaceOwnerId: string;
+  notes: string;
+  createdAtISO: string;
+  updatedAtISO: string;
+}
+
+export interface SiteSettings {
+  ownerId: string;
+  mercadoPagoUrl: string;
+  bankName: string;
+  bankAccountType: string;
+  bankAccountNumber: string;
+  bankRut: string;
+  bankHolder: string;
+  bankEmail: string;
+  whatsappPhone: string;
+  instagramUrl: string;
+  linktreeUrl: string;
+  facebookUrl?: string;
+  tiktokUrl?: string;
+  youtubeUrl?: string;
+  bannerIntervalSeconds?: number;
+  updatedAtISO: string;
+}
+
+export interface PublicProduct {
+  id: string;
+  ownerId: string;
+  sku: string;
+  name: string;
+  line: ProductLine;
+  category: string;
+  description: string;
+  stock: number;
+  unit: string;
+  price: number;
+  sizeOrMeasure: string;
+  imageKey: string;
+  photoUrl?: string;
+  active: boolean;
+  originSource?: TextileOriginSource;
+  hygienization?: HygienizationLog;
+}
+
+export interface PublicCourse {
+  id: string;
+  ownerId: string;
+  code: string;
+  title: string;
+  description: string;
+  schedule: string;
+  sessions: number;
+  maxSeats: number;
+  enrolledCount: number;
+  price: number;
+  imageKey: string;
+  status: CourseStatus;
+}
+
+export interface PublicService {
+  id: string;
+  ownerId: string;
+  name: string;
+  category: string;
+  garmentDefault: string;
+  price: number;
+  notes: string;
+}
+
+export type AppSection = 'panel' | 'taller' | 'cursos' | 'tienda' | 'equipo' | 'portal';
 export type TallerTab = 'ordenes' | 'clientes' | 'tarifario' | 'importar';

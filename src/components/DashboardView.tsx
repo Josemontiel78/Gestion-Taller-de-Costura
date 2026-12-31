@@ -3,17 +3,21 @@ import {
   AlertCircle,
   ArrowRight,
   CalendarClock,
+  Camera,
   CheckCircle2,
   Database,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   GraduationCap,
+  Headphones,
   MessageCircle,
   Plus,
   RotateCcw,
   Scissors,
   Search,
   ShoppingBag,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -32,7 +36,9 @@ import {
   Sale,
   SERVICE_TYPES,
   StaffMember,
+  SupportTicket,
   TallerTab,
+  TicketStatus,
   WorkOrder,
 } from '../types/models';
 import {
@@ -40,8 +46,10 @@ import {
   formatCLP,
   formatDateCL,
   getDueUrgency,
+  getImageByKey,
   isCurrentMonth,
 } from '../utils/formatters';
+import { buildWhatsAppUrl } from '../utils/whatsapp';
 
 interface Props {
   clients: Client[];
@@ -52,14 +60,18 @@ interface Props {
   products: Product[];
   sales: Sale[];
   importBatches: ImportBatch[];
+  supportTickets: SupportTicket[];
   seeding: boolean;
   heroImage: string;
   onSeedDemo: () => void;
   onNavigate: (section: AppSection, tallerTab?: TallerTab) => void;
+  onOpenPortal?: () => void;
   onNewOrder: () => void;
   onNewClientShortcut: () => void;
   onEditOrder: (order: WorkOrder) => void;
   onOpenWhatsApp: (order: WorkOrder, template?: 'recepcion' | 'lista' | 'recordatorio') => void;
+  onUpdateTicketStatus?: (id: string, status: TicketStatus) => Promise<void>;
+  onDeleteTicket?: (id: string) => Promise<void>;
 }
 
 const DISMISSED_ALERTS_KEY = 'basta_lu_dismissed_alerts_v1';
@@ -84,14 +96,18 @@ export const DashboardView: React.FC<Props> = ({
   products,
   sales,
   importBatches,
+  supportTickets,
   seeding,
   heroImage,
   onSeedDemo,
   onNavigate,
+  onOpenPortal,
   onNewOrder,
   onNewClientShortcut,
   onEditOrder,
   onOpenWhatsApp,
+  onUpdateTicketStatus,
+  onDeleteTicket,
 }) => {
   const [queryText, setQueryText] = useState('');
   const [itemOrderStatus, setItemOrderStatus] = useState<'Todas' | OrderStatus>('Todas');
@@ -117,6 +133,35 @@ export const DashboardView: React.FC<Props> = ({
     });
     return m;
   }, [clients]);
+
+  // Service traceability grouped by staff profile
+  const staffTraceability = useMemo(() => {
+    return staff.map((member) => {
+      const memberOrders = workOrders.filter(
+        (o) => o.assignedStaffId === member.id && o.status !== 'Anulada'
+      );
+      const memberSales = sales.filter((s) => s.sellerId === member.id);
+      const memberCourses = courses.filter((c) => c.instructorId === member.id);
+      const evidenceCount = memberOrders.reduce(
+        (acc, o) => acc + (o.evidencePhotos?.length || 0),
+        0
+      );
+      const otTotal = memberOrders.reduce((acc, o) => acc + o.totalAmount, 0);
+      const salesTotal = memberSales.reduce((acc, s) => acc + s.totalAmount, 0);
+      return {
+        member,
+        otCount: memberOrders.length,
+        otTotal,
+        salesCount: memberSales.length,
+        salesTotal,
+        coursesCount: memberCourses.length,
+        evidenceCount,
+        totalActivity: memberOrders.length + memberSales.length + memberCourses.length,
+      };
+    });
+  }, [staff, workOrders, sales, courses]);
+
+  const pendingTicketsCount = supportTickets.filter((t) => t.status !== 'Resuelta').length;
 
   // Flatten EVERY item across all work orders for the Smart Dashboard item-level explorer
   const allItems = useMemo(() => {
@@ -339,6 +384,16 @@ export const DashboardView: React.FC<Props> = ({
               <UserPlus className="w-4 h-4 text-[#1F364D]" />
               Nuevo cliente
             </button>
+            {onOpenPortal && (
+              <button
+                type="button"
+                onClick={onOpenPortal}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#1F364D] bg-white border border-[#1F364D]/25 rounded-lg hover:bg-[#F0EDE7] transition-colors whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Portal clientes
+              </button>
+            )}
           </div>
         </div>
         <div className="md:col-span-5 lg:col-span-4 h-44 sm:h-52 md:h-auto min-h-[180px] bg-[#F0EDE7] order-1 md:order-2 overflow-hidden">
@@ -864,6 +919,207 @@ export const DashboardView: React.FC<Props> = ({
           </div>
         )}
       </section>
+
+      {/* Escalated Support Tickets from Portal Chatbot */}
+      <section className="bg-white border border-[#E5E2DC] rounded-xl overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#E5E2DC] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Headphones className="w-4 h-4 text-[#1F364D]" />
+            <h2 className="font-display text-lg font-medium text-[#1C1F26]">
+              Consultas derivadas del asistente
+            </h2>
+            <span className={`text-xs font-medium px-2 py-0.5 rounded ${pendingTicketsCount > 0 ? 'bg-[#FEF3F2] text-[#B42318]' : 'bg-[#ECFDF3] text-[#067647]'}`}>
+              {pendingTicketsCount} pendiente{pendingTicketsCount === 1 ? '' : 's'}
+            </span>
+          </div>
+          <span className="text-[11px] text-[#5B616E]">Sincronizado en tiempo real</span>
+        </div>
+        {supportTickets.length === 0 ? (
+          <div className="px-6 py-6 text-center text-xs text-[#5B616E]">
+            No hay consultas derivadas del chatbot del portal de clientes.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F0EDE7]">
+            {supportTickets.slice(0, 12).map((t) => {
+              const wa = t.clientPhone
+                ? buildWhatsAppUrl(
+                    t.clientPhone,
+                    `Hola ${t.clientName}, te escribimos desde BASTA LU por tu consulta${t.otCode ? ` sobre ${t.otCode}` : ''}: "${t.question}".`
+                  )
+                : { valid: false, url: null };
+              return (
+                <div key={t.id} className="px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-[#1C1F26]">{t.clientName}</span>
+                      {t.otCode && <span className="font-mono-num text-[#1F364D] font-medium">{t.otCode}</span>}
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                          t.status === 'Resuelta'
+                            ? 'bg-[#ECFDF3] text-[#067647]'
+                            : t.status === 'En atención'
+                            ? 'bg-[#FFFAEB] text-[#B54708]'
+                            : 'bg-[#FEF3F2] text-[#B42318]'
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#5B616E] leading-relaxed">{t.question}</p>
+                    <p className="text-[10px] text-[#8C92A0] font-mono-num">
+                      {t.clientPhone || 'Sin WhatsApp'} · {new Date(t.createdAtISO).toLocaleString('es-CL')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {wa.valid && wa.url && (
+                      <a
+                        href={wa.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#067647] bg-[#ECFDF3] border border-[#ABEFC6] rounded-lg"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Responder
+                      </a>
+                    )}
+                    {onUpdateTicketStatus && t.status !== 'Resuelta' && (
+                      <button
+                        type="button"
+                        onClick={() => void onUpdateTicketStatus(t.id, t.status === 'Pendiente' ? 'En atención' : 'Resuelta')}
+                        className="px-2.5 py-1.5 text-xs font-medium text-[#1F364D] bg-[#F8F7F4] border border-[#E5E2DC] rounded-lg hover:bg-[#F0EDE7]"
+                      >
+                        {t.status === 'Pendiente' ? 'Atender' : 'Resolver'}
+                      </button>
+                    )}
+                    {onDeleteTicket && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteTicket(t.id)}
+                        className="p-1.5 text-[#5B616E] hover:text-[#B42318] hover:bg-[#FEF3F2] rounded-lg"
+                        title="Eliminar notificación"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Service Traceability by Profile */}
+      <section className="bg-white border border-[#E5E2DC] rounded-xl overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#E5E2DC] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-medium text-[#1C1F26]">
+              Trazabilidad de servicios por perfil
+            </h2>
+            <p className="text-xs text-[#5B616E]">
+              Órdenes, ventas, cursos y evidencias fotográficas vinculadas a cada integrante del equipo.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('equipo')}
+            className="text-xs font-medium text-[#1F364D] hover:underline"
+          >
+            Gestionar equipo
+          </button>
+        </div>
+        {staffTraceability.length === 0 ? (
+          <div className="px-6 py-6 text-center text-xs text-[#5B616E]">
+            Agrega perfiles en Equipo (vendedor, profesor, técnico o mantenimiento) para ver su trazabilidad aquí.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 sm:p-5">
+            {staffTraceability.map(({ member, otCount, otTotal, salesCount, salesTotal, coursesCount, evidenceCount }) => (
+              <div key={member.id} className="p-3.5 rounded-xl border border-[#E5E2DC] bg-[#F8F7F4]/60 flex flex-col gap-3">
+                <div className="flex items-center gap-3">
+                  {member.photoUrl ? (
+                    <img
+                      src={member.photoUrl}
+                      alt={member.fullName}
+                      className="w-10 h-10 rounded-full object-cover border border-[#E5E2DC] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-[#1F364D] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                      {member.fullName.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#1C1F26] truncate">{member.fullName}</p>
+                    <p className="text-[11px] text-[#5B616E] truncate">{member.role} · {member.code}</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center border-t border-[#E5E2DC] pt-2.5 text-[11px] tabular-nums">
+                  <div>
+                    <span className="block font-mono-num font-semibold text-[#1C1F26]">{otCount}</span>
+                    <span className="text-[#5B616E]">OT</span>
+                  </div>
+                  <div>
+                    <span className="block font-mono-num font-semibold text-[#1C1F26]">{salesCount}</span>
+                    <span className="text-[#5B616E]">Ventas</span>
+                  </div>
+                  <div>
+                    <span className="block font-mono-num font-semibold text-[#1C1F26]">{coursesCount}</span>
+                    <span className="text-[#5B616E]">Cursos</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[#5B616E] pt-1">
+                  <span className="font-mono-num">Gestión: {formatCLP(otTotal + salesTotal)}</span>
+                  <span className="inline-flex items-center gap-1 text-[#067647] font-medium">
+                    <Camera className="w-3 h-3" />
+                    {evidenceCount} foto{evidenceCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Catalog Photos Strip */}
+      {products.length > 0 && (
+        <section className="bg-white border border-[#E5E2DC] rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-lg font-medium text-[#1C1F26]">
+                Productos destacados en catálogo
+              </h2>
+              <p className="text-xs text-[#5B616E]">
+                Fotografías actualizadas en tiempo real desde la tienda.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('tienda')}
+              className="text-xs font-medium text-[#1F364D] hover:underline"
+            >
+              Ver tienda
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {products.slice(0, 4).map((p) => (
+              <div key={p.id} className="rounded-lg border border-[#E5E2DC] overflow-hidden bg-[#F8F7F4]">
+                <div className="aspect-[4/3] overflow-hidden">
+                  <ImageWithFallback
+                    src={p.photoUrl || getImageByKey(p.imageKey)}
+                    alt={p.name}
+                    className="w-full h-full object-cover"
+                    fallbackLabel={p.name}
+                  />
+                </div>
+                <div className="p-2">
+                  <p className="text-xs font-medium text-[#1C1F26] truncate">{p.name}</p>
+                  <p className="text-[11px] font-mono-num text-[#1F364D] font-semibold">{formatCLP(p.price)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 3 Fronts Operational Overview */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-5">

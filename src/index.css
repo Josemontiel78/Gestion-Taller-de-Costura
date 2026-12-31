@@ -100,6 +100,113 @@
   background: #B8B2A6;
 }
 
+@keyframes assistant-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes assistant-pulse-glow {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes assistant-twinkle {
+  0%, 100% {
+    transform: scale(0.92) rotate(0deg);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.12) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@keyframes assistant-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes assistant-sparkle-dot {
+  0%, 100% {
+    transform: scale(0.6);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
+.assistant-launcher-float {
+  animation: assistant-float 4.2s ease-in-out infinite;
+}
+
+.assistant-orb-halo {
+  background: conic-gradient(
+    from 0deg,
+    #38bdf8,
+    #6366f1,
+    #ec4899,
+    #f59e0b,
+    #10b981,
+    #38bdf8
+  );
+  animation: assistant-spin 5s linear infinite;
+}
+
+.assistant-orb-glow {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.55) 0%, rgba(99, 102, 241, 0.42) 45%, rgba(236, 72, 153, 0.18) 72%, transparent 100%);
+  animation: assistant-pulse-glow 3s ease-in-out infinite;
+}
+
+.assistant-sparkle-main {
+  animation: assistant-twinkle 2.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.assistant-sparkle-dot-1 {
+  animation: assistant-sparkle-dot 2.1s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.assistant-sparkle-dot-2 {
+  animation: assistant-sparkle-dot 2.6s ease-in-out 0.9s infinite;
+  transform-origin: center;
+}
+
+@keyframes banner-progress {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+@keyframes banner-fade-in {
+  0% {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.banner-progress-bar {
+  transform-origin: left center;
+  animation: banner-progress 7s linear forwards;
+  will-change: transform;
+}
+
+.banner-fade-in {
+  animation: banner-fade-in 0.4s ease-out;
+  will-change: opacity, transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

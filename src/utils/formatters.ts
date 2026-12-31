@@ -1,11 +1,16 @@
 import { WorkOrderItem } from '../types/models';
+import heroImg from '../assets/images/basta_lu_atelier_clean_1798650023368.jpg';
+import cursoBasicoImg from '../assets/images/curso_costura_basica_1798650003297.jpg';
+import cursoUpcyclingImg from '../assets/images/curso_upcycling_denim_1798650003114.jpg';
+import tiendaTelasImg from '../assets/images/tienda_telas_accesorios_1798650002998.jpg';
+import tiendaRecicladaImg from '../assets/images/tienda_ropa_reciclada_1798650003201.jpg';
 
 export const ASSETS = {
-  hero: '/src/assets/images/basta_lu_atelier_clean_1798650023368.jpg',
-  cursoBasico: '/src/assets/images/curso_costura_basica_1798650003297.jpg',
-  cursoUpcycling: '/src/assets/images/curso_upcycling_denim_1798650003114.jpg',
-  tiendaTelas: '/src/assets/images/tienda_telas_accesorios_1798650002998.jpg',
-  tiendaReciclada: '/src/assets/images/tienda_ropa_reciclada_1798650003201.jpg',
+  hero: heroImg,
+  cursoBasico: cursoBasicoImg,
+  cursoUpcycling: cursoUpcyclingImg,
+  tiendaTelas: tiendaTelasImg,
+  tiendaReciclada: tiendaRecicladaImg,
 } as const;
 
 export function getImageByKey(key: string): string {

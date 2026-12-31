@@ -17,7 +17,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'montielmarquezjoseeduardo@gmail.com' ||
+        request.auth.token.email in ['montielmarquezjoseeduardo@gmail.com', 'montielmarquez@gmail.com', 'kathyforever329@gmail.com'] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -38,12 +38,34 @@ service cloud.firestore {
       return isSignedIn() && data.ownerId == request.auth.uid;
     }
 
+    function isApprovedMemberOf(targetOwnerId) {
+      return isSignedIn()
+        && isValidId(targetOwnerId)
+        && exists(/databases/$(database)/documents/teamAccessRequests/$(request.auth.uid))
+        && get(/databases/$(database)/documents/teamAccessRequests/$(request.auth.uid)).data.status == 'Aprobado'
+        && get(/databases/$(database)/documents/teamAccessRequests/$(request.auth.uid)).data.workspaceOwnerId == targetOwnerId;
+    }
+
+    function canReadWorkspace(targetOwnerId) {
+      return isAdmin() || (isSignedIn() && targetOwnerId == request.auth.uid) || isApprovedMemberOf(targetOwnerId);
+    }
+
+    function canWriteWorkspace(targetOwnerId) {
+      return isAdmin() || (isVerified() && targetOwnerId == request.auth.uid) || isApprovedMemberOf(targetOwnerId);
+    }
+
     function isStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
     function isOptStr(data, key, maxLen) {
       return !(key in data) || isStr(data[key], 0, maxLen);
+    }
+
+    function isOptSafeUrl(data, key, maxLen) {
+      return !(key in data) || data[key] == '' || (
+        data[key] is string && data[key].size() <= maxLen && data[key].matches('^https?://.*')
+      );
     }
 
     function isNonNegNum(val) {
@@ -71,7 +93,7 @@ service cloud.firestore {
     }
 
     function isStaffRole(r) {
-      return r in ['Vendedor', 'Profesor', 'Costurera / Técnico', 'Administrador'];
+      return r in ['Vendedor', 'Profesor', 'Costurera / Técnico', 'Mantenimiento', 'Administrador'];
     }
 
     // --- Validation Blueprints ---
@@ -125,7 +147,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'code', 'fullName', 'rut', 'role', 'phone', 'email',
-          'commissionPct', 'active', 'notes', 'createdAt', 'updatedAt'
+          'commissionPct', 'active', 'notes', 'photoUrl', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isStr(data.code, 4, 32)
@@ -138,6 +160,7 @@ service cloud.firestore {
         && (data.commissionPct is int || data.commissionPct is float) && data.commissionPct >= 0 && data.commissionPct <= 100
         && data.active is bool
         && isStr(data.notes, 0, 600)
+        && isOptStr(data, 'photoUrl', 220000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -186,8 +209,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'code', 'clientId', 'clientName', 'clientRut', 'clientPhone',
-          'assignedStaffId', 'assignedStaffName',
-          'serviceAxis', 'unlinkedReason', 'importBatchId', 'sourceSheet', 'sourceRow', 'machineInfo',
+          'assignedStaffId', 'assignedStaffName', 'assignedStaffRole',
+          'serviceAxis', 'unlinkedReason', 'importBatchId', 'sourceSheet', 'sourceRow', 'machineInfo', 'evidencePhotos',
           'entryDate', 'dueDate', 'status', 'paymentMethod', 'deposit',
           'noticeDate', 'deliveryDate', 'notes', 'items',
           'totalAmount', 'totalCost', 'balance', 'totalGarments',
@@ -202,12 +225,14 @@ service cloud.firestore {
         && isStr(data.clientPhone, 0, 24)
         && isOptStr(data, 'assignedStaffId', 128)
         && isOptStr(data, 'assignedStaffName', 140)
+        && isOptStr(data, 'assignedStaffRole', 60)
         && (!('serviceAxis' in data) || isServiceAxis(data.serviceAxis))
         && isOptStr(data, 'unlinkedReason', 60)
         && isOptStr(data, 'importBatchId', 128)
         && isOptStr(data, 'sourceSheet', 120)
         && (!('sourceRow' in data) || isNonNegNum(data.sourceRow))
         && isOptStr(data, 'machineInfo', 200)
+        && (!('evidencePhotos' in data) || (data.evidencePhotos is list && data.evidencePhotos.size() <= 4))
         && isStr(data.entryDate, 0, 20)
         && isStr(data.dueDate, 0, 20)
         && isOrderStatus(data.status)
@@ -305,20 +330,22 @@ service cloud.firestore {
           'clientId', 'totalFee', 'amountPaid', 'paymentStatus', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'courseId', 'courseTitle', 'selectedModules', 'studentName', 'studentPhone',
-          'clientId', 'totalFee', 'amountPaid', 'paymentStatus', 'notes', 'createdAt', 'updatedAt'
+          'ownerId', 'courseId', 'courseTitle', 'selectedModules', 'studentName', 'studentRut', 'studentPhone',
+          'clientId', 'totalFee', 'amountPaid', 'paymentStatus', 'notes', 'moduleProgress', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isValidId(data.courseId)
         && isStr(data.courseTitle, 1, 140)
         && isOptStr(data, 'selectedModules', 400)
         && isStr(data.studentName, 2, 140)
+        && isOptStr(data, 'studentRut', 20)
         && isStr(data.studentPhone, 0, 24)
         && isStr(data.clientId, 0, 128)
         && isNonNegNum(data.totalFee)
         && isNonNegNum(data.amountPaid)
         && isEnrollmentPayStatus(data.paymentStatus)
         && isStr(data.notes, 0, 500)
+        && (!('moduleProgress' in data) || data.moduleProgress is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -355,7 +382,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'sku', 'name', 'line', 'category', 'description',
-          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active',
+          'stock', 'unit', 'cost', 'price', 'sizeOrMeasure', 'imageKey', 'photoUrl', 'active',
           'importBatchId', 'originSource', 'cutDate', 'hygienization',
           'createdAt', 'updatedAt'
         ])
@@ -371,6 +398,7 @@ service cloud.firestore {
         && isNonNegNum(data.price)
         && isStr(data.sizeOrMeasure, 0, 60)
         && isStr(data.imageKey, 0, 60)
+        && isOptStr(data, 'photoUrl', 220000)
         && data.active is bool
         && isOptStr(data, 'importBatchId', 128)
         && (!('originSource' in data) || isValidOriginSource(data.originSource))
@@ -439,7 +467,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'code', 'productId', 'productName', 'line', 'quantity',
           'unitPrice', 'unitCost', 'totalAmount', 'totalCost', 'paymentMethod',
-          'clientName', 'clientPhone', 'sellerId', 'sellerName', 'saleDate', 'notes', 'createdAt', 'updatedAt'
+          'clientName', 'clientPhone', 'sellerId', 'sellerName', 'sellerRole', 'saleDate', 'notes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isStr(data.code, 5, 32)
@@ -457,22 +485,257 @@ service cloud.firestore {
         && isStr(data.clientPhone, 0, 24)
         && isOptStr(data, 'sellerId', 128)
         && isOptStr(data, 'sellerName', 140)
+        && isOptStr(data, 'sellerRole', 60)
         && isStr(data.saleDate, 0, 20)
         && isStr(data.notes, 0, 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'ownerId', 'clientName', 'clientPhone', 'question', 'channel',
+          'status', 'createdAtISO', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'clientName', 'clientPhone', 'otCode', 'question',
+          'channel', 'status', 'assignedStaffName', 'replyNote',
+          'createdAtISO', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.clientName, 1, 120)
+        && isStr(data.clientPhone, 0, 24)
+        && isOptStr(data, 'otCode', 32)
+        && isStr(data.question, 1, 800)
+        && data.channel in ['portal_chatbot', 'whatsapp']
+        && data.status in ['Pendiente', 'En atención', 'Resuelta']
+        && isOptStr(data, 'assignedStaffName', 140)
+        && isOptStr(data, 'replyNote', 500)
+        && isStr(data.createdAtISO, 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteBanner(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'subtitle', 'badge', 'ctaLabel', 'ctaTab',
+          'imageKey', 'active', 'orderNum', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'subtitle', 'badge', 'ctaLabel', 'ctaTab',
+          'imageKey', 'photoUrl', 'active', 'orderNum', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.title, 2, 120)
+        && isStr(data.subtitle, 0, 280)
+        && isStr(data.badge, 0, 50)
+        && isStr(data.ctaLabel, 1, 40)
+        && data.ctaTab in ['catalogo', 'cursos', 'servicios', 'seguimiento', 'avance']
+        && isStr(data.imageKey, 0, 60)
+        && isOptStr(data, 'photoUrl', 220000)
+        && data.active is bool
+        && (data.orderNum is int || data.orderNum is float) && data.orderNum >= 1 && data.orderNum <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProduct(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sku', 'name', 'line', 'category', 'description',
+          'stock', 'unit', 'price', 'sizeOrMeasure', 'imageKey', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sku', 'name', 'line', 'category', 'description',
+          'stock', 'unit', 'price', 'sizeOrMeasure', 'imageKey', 'photoUrl', 'active',
+          'originSource', 'hygienization', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.sku, 1, 40)
+        && isStr(data.name, 2, 140)
+        && isProductLine(data.line)
+        && isStr(data.category, 1, 80)
+        && isStr(data.description, 0, 600)
+        && isNonNegNum(data.stock)
+        && isStr(data.unit, 1, 30)
+        && isNonNegNum(data.price)
+        && isStr(data.sizeOrMeasure, 0, 60)
+        && isStr(data.imageKey, 0, 60)
+        && isOptStr(data, 'photoUrl', 220000)
+        && data.active is bool
+        && (!('originSource' in data) || isValidOriginSource(data.originSource))
+        && (!('hygienization' in data) || isValidHygienization(data.hygienization))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicCourse(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'title', 'description', 'schedule', 'sessions',
+          'maxSeats', 'enrolledCount', 'price', 'imageKey', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'title', 'description', 'schedule', 'sessions',
+          'maxSeats', 'enrolledCount', 'price', 'imageKey', 'status', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 4, 32)
+        && isStr(data.title, 2, 140)
+        && isStr(data.description, 0, 800)
+        && isStr(data.schedule, 0, 160)
+        && isNonNegNum(data.sessions)
+        && isNonNegNum(data.maxSeats)
+        && isNonNegNum(data.enrolledCount)
+        && isNonNegNum(data.price)
+        && isStr(data.imageKey, 0, 60)
+        && isCourseStatus(data.status)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicService(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'garmentDefault', 'price', 'notes', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'garmentDefault', 'price', 'notes', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.name, 2, 120)
+        && isStr(data.category, 1, 60)
+        && isStr(data.garmentDefault, 0, 60)
+        && isNonNegNum(data.price)
+        && isStr(data.notes, 0, 400)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'clientName', 'clientPhone', 'itemType', 'itemId',
+          'itemName', 'quantity', 'unitPrice', 'totalAmount', 'notes', 'status',
+          'createdAtISO', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'clientName', 'clientPhone', 'clientRut', 'itemType', 'itemId',
+          'itemName', 'quantity', 'unitPrice', 'totalAmount', 'paymentChoice', 'notes', 'status',
+          'createdAtISO', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 5, 32)
+        && data.code.matches('^PED-[0-9]{4,8}$')
+        && isStr(data.clientName, 2, 140)
+        && isStr(data.clientPhone, 0, 24)
+        && isOptStr(data, 'clientRut', 20)
+        && data.itemType in ['producto', 'curso', 'servicio']
+        && isStr(data.itemId, 1, 128)
+        && isStr(data.itemName, 1, 140)
+        && (data.quantity is int || data.quantity is float) && data.quantity >= 1 && data.quantity <= 999
+        && isNonNegNum(data.unitPrice)
+        && isNonNegNum(data.totalAmount)
+        && (!('paymentChoice' in data) || data.paymentChoice in ['mercado_pago', 'transferencia', 'coordinar'])
+        && isStr(data.notes, 0, 600)
+        && data.status in ['Recibida', 'Confirmada', 'Entregada', 'Cancelada']
+        && isStr(data.createdAtISO, 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamAccessRequest(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'fullName', 'requestedRole', 'assignedRole',
+          'status', 'workspaceOwnerId', 'notes', 'createdAtISO', 'updatedAtISO',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'requestedRole', 'assignedRole',
+          'status', 'workspaceOwnerId', 'notes', 'createdAtISO', 'updatedAtISO',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isStr(data.email, 3, 160)
+        && isStr(data.fullName, 2, 140)
+        && isStaffRole(data.requestedRole)
+        && isStaffRole(data.assignedRole)
+        && data.status in ['Pendiente', 'Aprobado', 'Rechazado']
+        && (data.workspaceOwnerId == '' || isValidId(data.workspaceOwnerId))
+        && isStr(data.notes, 0, 400)
+        && isStr(data.createdAtISO, 1, 40)
+        && isStr(data.updatedAtISO, 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'mercadoPagoUrl', 'bankName', 'bankAccountType', 'bankAccountNumber',
+          'bankRut', 'bankHolder', 'bankEmail', 'whatsappPhone', 'instagramUrl', 'linktreeUrl',
+          'updatedAtISO', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mercadoPagoUrl', 'bankName', 'bankAccountType', 'bankAccountNumber',
+          'bankRut', 'bankHolder', 'bankEmail', 'whatsappPhone', 'instagramUrl', 'linktreeUrl',
+          'facebookUrl', 'tiktokUrl', 'youtubeUrl', 'bannerIntervalSeconds',
+          'updatedAtISO', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isOptSafeUrl(data, 'mercadoPagoUrl', 400)
+        && isStr(data.bankName, 0, 80)
+        && isStr(data.bankAccountType, 0, 60)
+        && isStr(data.bankAccountNumber, 0, 40)
+        && isStr(data.bankRut, 0, 20)
+        && isStr(data.bankHolder, 0, 120)
+        && isStr(data.bankEmail, 0, 160)
+        && isStr(data.whatsappPhone, 0, 24)
+        && isOptSafeUrl(data, 'instagramUrl', 300)
+        && isOptSafeUrl(data, 'linktreeUrl', 300)
+        && isOptSafeUrl(data, 'facebookUrl', 300)
+        && isOptSafeUrl(data, 'tiktokUrl', 300)
+        && isOptSafeUrl(data, 'youtubeUrl', 300)
+        && (!('bannerIntervalSeconds' in data) || ((data.bannerIntervalSeconds is int || data.bannerIntervalSeconds is float) && data.bannerIntervalSeconds >= 3 && data.bannerIntervalSeconds <= 30))
+        && isStr(data.updatedAtISO, 1, 40)
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
-    match /counters/{counterId} {
-      allow get: if isSignedIn() && isValidId(counterId) && counterId == request.auth.uid;
-      allow create: if isVerified() && isValidId(counterId) && counterId == request.auth.uid
-        && isValidCounter(incoming())
-        && incoming().ownerId == request.auth.uid
+    match /teamAccessRequests/{reqUid} {
+      allow get: if isSignedIn() && isValidId(reqUid) && (reqUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(reqUid) && reqUid == request.auth.uid
+        && isValidTeamAccessRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'Pendiente'
+        && incoming().workspaceOwnerId == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(counterId) && counterId == request.auth.uid
+      allow update: if isAdmin() && isValidId(reqUid)
+        && isValidTeamAccessRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'assignedRole', 'workspaceOwnerId', 'notes', 'updatedAtISO', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(reqUid);
+    }
+
+    match /siteSettings/{ownerId} {
+      allow get: if isValidId(ownerId);
+      allow list: if true;
+      allow create, update: if isValidId(ownerId)
+        && canWriteWorkspace(ownerId)
+        && isValidSiteSettings(incoming())
+        && incoming().ownerId == ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(ownerId);
+    }
+
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && canReadWorkspace(counterId);
+      allow create: if isValidId(counterId) && canWriteWorkspace(counterId)
+        && isValidCounter(incoming())
+        && incoming().ownerId == counterId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(counterId) && canWriteWorkspace(counterId)
         && isValidCounter(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -484,16 +747,16 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isSignedIn() && isValidId(clientId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(clientId)
+      allow get: if isValidId(clientId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(clientId)
         && isValidClient(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(clientId)
+      allow update: if isValidId(clientId)
         && isValidClient(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -501,35 +764,35 @@ service cloud.firestore {
           'rut', 'fullName', 'normalizedName', 'phone', 'phoneRaw', 'phoneValid',
           'email', 'createdAtDate', 'notes', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(clientId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(clientId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /staff/{staffId} {
-      allow get: if isSignedIn() && isValidId(staffId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(staffId)
+      allow get: if isValidId(staffId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(staffId)
         && isValidStaffMember(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(staffId)
+      allow update: if isValidId(staffId)
         && isValidStaffMember(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'rut', 'role', 'phone', 'email', 'commissionPct', 'active', 'notes', 'updatedAt'
+          'fullName', 'rut', 'role', 'phone', 'email', 'commissionPct', 'active', 'notes', 'photoUrl', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(staffId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(staffId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /workOrders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(orderId)
+      allow get: if isValidId(orderId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(orderId)
         && isValidWorkOrder(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -537,12 +800,12 @@ service cloud.firestore {
           || (
             incoming().clientId != ''
             && existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == incoming().ownerId
           )
         );
-      allow update: if isVerified() && isValidId(orderId)
+      allow update: if isValidId(orderId)
         && isValidWorkOrder(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -552,8 +815,8 @@ service cloud.firestore {
             !(existing().status in ['Entregada', 'Anulada'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'clientId', 'clientName', 'clientRut', 'clientPhone',
-              'assignedStaffId', 'assignedStaffName',
-              'serviceAxis', 'unlinkedReason', 'machineInfo',
+              'assignedStaffId', 'assignedStaffName', 'assignedStaffRole',
+              'serviceAxis', 'unlinkedReason', 'machineInfo', 'evidencePhotos',
               'entryDate', 'dueDate', 'status',
               'paymentMethod', 'deposit', 'noticeDate', 'deliveryDate', 'notes', 'items',
               'totalAmount', 'totalCost', 'balance', 'totalGarments', 'readyGarments',
@@ -563,7 +826,7 @@ service cloud.firestore {
               incoming().clientId == ''
               || (
                 existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == existing().ownerId
               )
             )
           )
@@ -578,45 +841,45 @@ service cloud.firestore {
               incoming().clientId == ''
               || (
                 existsAfter(/databases/$(database)/documents/clients/$(incoming().clientId))
-                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == existing().ownerId
               )
             )
           )
         );
-      allow delete: if isVerified() && isValidId(orderId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(orderId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /serviceCatalog/{serviceId} {
-      allow get: if isSignedIn() && isValidId(serviceId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(serviceId)
+      allow get: if isValidId(serviceId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(serviceId)
         && isValidServiceCatalog(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(serviceId)
+      allow update: if isValidId(serviceId)
         && isValidServiceCatalog(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'category', 'garmentDefault', 'price', 'estimatedCost', 'notes', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(serviceId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(serviceId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /courses/{courseId} {
-      allow get: if isSignedIn() && isValidId(courseId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(courseId)
+      allow get: if isValidId(courseId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(courseId)
         && isValidCourse(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(courseId)
+      allow update: if isValidId(courseId)
         && isValidCourse(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -624,22 +887,22 @@ service cloud.firestore {
           'title', 'description', 'schedule', 'sessions', 'maxSeats', 'enrolledCount',
           'price', 'materialCost', 'imageKey', 'instructorId', 'instructorName', 'status', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(courseId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(courseId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /courseModules/{moduleId} {
-      allow get: if isSignedIn() && isValidId(moduleId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(moduleId)
+      allow get: if isValidId(moduleId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(moduleId)
         && isValidCourseModule(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/courses/$(incoming().courseId))
-        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == request.auth.uid;
-      allow update: if isVerified() && isValidId(moduleId)
+        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == incoming().ownerId;
+      allow update: if isValidId(moduleId)
         && isValidCourseModule(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().courseId == existing().courseId
         && incoming().createdAt == existing().createdAt
@@ -648,96 +911,189 @@ service cloud.firestore {
           'orderNum', 'title', 'description', 'durationLabel', 'price',
           'materialCost', 'materialsIncluded', 'active', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(moduleId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(moduleId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /enrollments/{enrollmentId} {
-      allow get: if isSignedIn() && isValidId(enrollmentId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(enrollmentId)
+      allow get: if isValidId(enrollmentId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(enrollmentId)
         && isValidEnrollment(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/courses/$(incoming().courseId))
-        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == request.auth.uid;
-      allow update: if isVerified() && isValidId(enrollmentId)
+        && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.ownerId == incoming().ownerId;
+      allow update: if isValidId(enrollmentId)
         && isValidEnrollment(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'studentName', 'studentPhone', 'clientId', 'selectedModules', 'totalFee', 'amountPaid',
-          'paymentStatus', 'notes', 'updatedAt'
+          'studentName', 'studentRut', 'studentPhone', 'clientId', 'selectedModules', 'totalFee', 'amountPaid',
+          'paymentStatus', 'notes', 'moduleProgress', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(enrollmentId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(enrollmentId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /products/{productId} {
-      allow get: if isSignedIn() && isValidId(productId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(productId)
+      allow get: if isValidId(productId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(productId)
         && isValidProduct(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(productId)
+      allow update: if isValidId(productId)
         && isValidProduct(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'sku', 'name', 'line', 'category', 'description', 'stock', 'unit',
-          'cost', 'price', 'sizeOrMeasure', 'imageKey', 'active',
+          'cost', 'price', 'sizeOrMeasure', 'imageKey', 'photoUrl', 'active',
           'originSource', 'cutDate', 'hygienization', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(productId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(productId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /sales/{saleId} {
-      allow get: if isSignedIn() && isValidId(saleId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(saleId)
+      allow get: if isValidId(saleId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(saleId)
         && isValidSale(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
-        && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == request.auth.uid;
-      allow update: if isVerified() && isValidId(saleId)
+        && getAfter(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == incoming().ownerId;
+      allow update: if isValidId(saleId)
         && isValidSale(incoming())
-        && (isOwner(existing()) || isAdmin())
+        && canWriteWorkspace(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'paymentMethod', 'clientName', 'clientPhone', 'sellerId', 'sellerName', 'notes', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(saleId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(saleId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /importBatches/{batchId} {
-      allow get: if isSignedIn() && isValidId(batchId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(batchId)
+      allow get: if isValidId(batchId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(batchId)
         && isValidImportBatch(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isVerified() && isValidId(batchId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(batchId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /auditLogs/{logId} {
-      allow get: if isSignedIn() && isValidId(logId) && (isOwner(existing()) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerified() && isValidId(logId)
+      allow get: if isValidId(logId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(logId)
         && isValidAuditLog(incoming())
-        && incoming().ownerId == request.auth.uid
+        && canWriteWorkspace(incoming().ownerId)
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isVerified() && isValidId(logId) && (isOwner(existing()) || isAdmin());
+      allow delete: if isValidId(logId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().status == 'Pendiente'
+        && incoming().channel == 'portal_chatbot'
+        && (!('assignedStaffName' in incoming()) || incoming().assignedStaffName == '')
+        && (!('replyNote' in incoming()) || incoming().replyNote == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && canWriteWorkspace(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'assignedStaffName', 'replyNote', 'updatedAt'
+        ]);
+      allow delete: if isValidId(ticketId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    // --- Public Storefront Projections (Zero PII, Zero Internal Costs) ---
+    match /siteBanners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create: if isValidId(bannerId)
+        && isValidSiteBanner(incoming())
+        && canWriteWorkspace(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(bannerId)
+        && isValidSiteBanner(incoming())
+        && canWriteWorkspace(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'badge', 'ctaLabel', 'ctaTab',
+          'imageKey', 'photoUrl', 'active', 'orderNum', 'updatedAt'
+        ]);
+      allow delete: if isValidId(bannerId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /publicCatalog/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if isValidId(productId)
+        && isValidPublicProduct(incoming())
+        && canWriteWorkspace(incoming().ownerId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(productId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /publicCourses/{courseId} {
+      allow get: if isValidId(courseId);
+      allow list: if true;
+      allow create, update: if isValidId(courseId)
+        && isValidPublicCourse(incoming())
+        && canWriteWorkspace(incoming().ownerId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(courseId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /publicServices/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create, update: if isValidId(serviceId)
+        && isValidPublicService(incoming())
+        && canWriteWorkspace(incoming().ownerId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(serviceId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /webOrders/{orderId} {
+      allow get: if isValidId(orderId) && canReadWorkspace(existing().ownerId);
+      allow list: if canReadWorkspace(existing().ownerId);
+      allow create: if isValidId(orderId)
+        && isValidWebOrder(incoming())
+        && incoming().status == 'Recibida'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidWebOrder(incoming())
+        && canWriteWorkspace(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(orderId) && canWriteWorkspace(existing().ownerId);
     }
   }
 }

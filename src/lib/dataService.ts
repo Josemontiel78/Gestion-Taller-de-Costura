@@ -5,10 +5,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  Unsubscribe,
   updateDoc,
   where,
   writeBatch,
@@ -22,10 +24,25 @@ import {
   CourseModule,
   Enrollment,
   ImportBatch,
+  ModuleEvaluation,
+  PaymentChoice,
   Product,
+  PublicCourse,
+  PublicProduct,
+  PublicService,
   Sale,
   ServiceCatalogItem,
+  SiteBanner,
+  SiteSettings,
   StaffMember,
+  StaffRole,
+  SupportTicket,
+  TeamAccessRequest,
+  TeamAccessStatus,
+  TicketStatus,
+  WebOrder,
+  WebOrderItemType,
+  WebOrderStatus,
   WorkOrder,
 } from '../types/models';
 import { XlsmImportPlan } from '../utils/xlsmImporter';
@@ -39,7 +56,7 @@ import {
   recalcWorkOrderItems,
   todayISO,
 } from '../utils/formatters';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType, sanitizeSafeExternalUrl } from './firebase';
 
 function clampStr(val: string | undefined | null, maxLen: number): string {
   return String(val ?? '').trim().slice(0, maxLen);
@@ -167,6 +184,9 @@ export async function loadAllWorkspaceData(uid: string) {
     sales,
     importBatches,
     auditLogs,
+    supportTickets,
+    siteBanners,
+    webOrders,
   ] = await Promise.all([
     fetchCol<Client>('clients', 400),
     fetchCol<StaffMember>('staff', 150),
@@ -179,6 +199,9 @@ export async function loadAllWorkspaceData(uid: string) {
     fetchCol<Sale>('sales', 300),
     fetchCol<ImportBatch>('importBatches', 50),
     fetchCol<AuditLogEntry>('auditLogs', 100),
+    fetchCol<SupportTicket>('supportTickets', 100),
+    fetchCol<SiteBanner>('siteBanners', 40),
+    fetchCol<WebOrder>('webOrders', 150),
   ]);
 
   return {
@@ -199,6 +222,149 @@ export async function loadAllWorkspaceData(uid: string) {
     auditLogs: auditLogs.sort((a, b) =>
       (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
     ),
+    supportTickets: supportTickets.sort((a, b) =>
+      (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+    ),
+    siteBanners: siteBanners.sort((a, b) => a.orderNum - b.orderNum),
+    webOrders: webOrders.sort((a, b) =>
+      (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+    ),
+  };
+}
+
+// --- Real-time Firestore subscriptions across all profiles/devices ---
+export interface WorkspaceRealtimeHandlers {
+  onClients?: (rows: Client[]) => void;
+  onStaff?: (rows: StaffMember[]) => void;
+  onWorkOrders?: (rows: WorkOrder[]) => void;
+  onServiceCatalog?: (rows: ServiceCatalogItem[]) => void;
+  onCourses?: (rows: Course[]) => void;
+  onCourseModules?: (rows: CourseModule[]) => void;
+  onEnrollments?: (rows: Enrollment[]) => void;
+  onProducts?: (rows: Product[]) => void;
+  onSales?: (rows: Sale[]) => void;
+  onImportBatches?: (rows: ImportBatch[]) => void;
+  onAuditLogs?: (rows: AuditLogEntry[]) => void;
+  onSupportTickets?: (rows: SupportTicket[]) => void;
+  onSiteBanners?: (rows: SiteBanner[]) => void;
+  onWebOrders?: (rows: WebOrder[]) => void;
+  onSyncPulse?: () => void;
+  onError?: (err: unknown) => void;
+}
+
+export function subscribeWorkspaceData(
+  uid: string,
+  handlers: WorkspaceRealtimeHandlers
+): () => void {
+  const unsubs: Unsubscribe[] = [];
+  const sub = <T>(
+    name: string,
+    maxRows: number,
+    onData?: (rows: T[]) => void,
+    sortFn?: (a: T, b: T) => number
+  ) => {
+    if (!onData) return;
+    const q = query(collection(db, name), where('ownerId', '==', uid), limit(maxRows));
+    const u = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) }) as T);
+        if (sortFn) rows.sort(sortFn);
+        onData(rows);
+        handlers.onSyncPulse?.();
+      },
+      (err) => {
+        handlers.onError?.(err);
+      }
+    );
+    unsubs.push(u);
+  };
+
+  sub<Client>('clients', 400, handlers.onClients, (a, b) => b.code.localeCompare(a.code));
+  sub<StaffMember>('staff', 150, handlers.onStaff, (a, b) => a.fullName.localeCompare(b.fullName));
+  sub<WorkOrder>('workOrders', 400, handlers.onWorkOrders, (a, b) => b.code.localeCompare(a.code));
+  sub<ServiceCatalogItem>('serviceCatalog', 150, handlers.onServiceCatalog, (a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  sub<Course>('courses', 100, handlers.onCourses, (a, b) => b.code.localeCompare(a.code));
+  sub<CourseModule>(
+    'courseModules',
+    300,
+    handlers.onCourseModules,
+    (a, b) => a.courseId.localeCompare(b.courseId) || a.orderNum - b.orderNum
+  );
+  sub<Enrollment>('enrollments', 300, handlers.onEnrollments);
+  sub<Product>('products', 250, handlers.onProducts, (a, b) => a.name.localeCompare(b.name));
+  sub<Sale>('sales', 300, handlers.onSales, (a, b) =>
+    (b.saleDate || '').localeCompare(a.saleDate || '')
+  );
+  sub<ImportBatch>('importBatches', 50, handlers.onImportBatches, (a, b) =>
+    (b.importedAtISO || '').localeCompare(a.importedAtISO || '')
+  );
+  sub<AuditLogEntry>('auditLogs', 100, handlers.onAuditLogs, (a, b) =>
+    (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+  );
+  sub<SupportTicket>('supportTickets', 100, handlers.onSupportTickets, (a, b) =>
+    (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+  );
+  sub<SiteBanner>('siteBanners', 40, handlers.onSiteBanners, (a, b) => a.orderNum - b.orderNum);
+  sub<WebOrder>('webOrders', 150, handlers.onWebOrders, (a, b) =>
+    (b.createdAtISO || '').localeCompare(a.createdAtISO || '')
+  );
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+// --- Public storefront real-time subscriptions (no login required, zero PII/costs) ---
+export interface PublicStorefrontHandlers {
+  onBanners?: (rows: SiteBanner[]) => void;
+  onProducts?: (rows: PublicProduct[]) => void;
+  onCourses?: (rows: PublicCourse[]) => void;
+  onServices?: (rows: PublicService[]) => void;
+  onError?: (err: unknown) => void;
+}
+
+export function subscribePublicStorefront(
+  handlers: PublicStorefrontHandlers
+): () => void {
+  const unsubs: Unsubscribe[] = [];
+  const subPublic = <T>(
+    name: string,
+    maxRows: number,
+    onData?: (rows: T[]) => void,
+    sortFn?: (a: T, b: T) => number
+  ) => {
+    if (!onData) return;
+    const q = query(collection(db, name), limit(maxRows));
+    const u = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) }) as T);
+        if (sortFn) rows.sort(sortFn);
+        onData(rows);
+      },
+      (err) => {
+        handlers.onError?.(err);
+      }
+    );
+    unsubs.push(u);
+  };
+
+  subPublic<SiteBanner>('siteBanners', 24, handlers.onBanners, (a, b) => a.orderNum - b.orderNum);
+  subPublic<PublicProduct>('publicCatalog', 120, handlers.onProducts, (a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  subPublic<PublicCourse>('publicCourses', 60, handlers.onCourses, (a, b) =>
+    b.code.localeCompare(a.code)
+  );
+  subPublic<PublicService>('publicServices', 100, handlers.onServices, (a, b) =>
+    a.name.localeCompare(b.name)
+  );
+
+  return () => {
+    unsubs.forEach((u) => u());
   };
 }
 
@@ -377,7 +543,7 @@ export async function saveStaffMember(
   const isNew = !input.id;
   const id = input.id || generateShortId('eq');
   const code = input.code || (isNew ? await reserveCode(uid, 'lastStaffNum', 'EQ') : 'EQ-0001');
-  const data = {
+  const data: Record<string, unknown> = {
     fullName: clampStr(input.fullName, 140),
     rut: clampStr(formatRUT(input.rut), 20),
     role: input.role,
@@ -388,6 +554,9 @@ export async function saveStaffMember(
     notes: clampStr(input.notes, 600),
     updatedAt: serverTimestamp(),
   };
+  if (input.photoUrl !== undefined) {
+    data.photoUrl = clampStr(input.photoUrl, 220000);
+  }
   try {
     if (isNew) {
       await setDoc(doc(db, 'staff', id), {
@@ -400,7 +569,7 @@ export async function saveStaffMember(
       await updateDoc(doc(db, 'staff', id), data);
     }
     const { updatedAt: _u, ...rest } = data;
-    return { id, ownerId: uid, code, ...rest };
+    return { id, ownerId: uid, code, ...rest } as StaffMember;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `staff/${id}`);
   }
@@ -476,12 +645,16 @@ export async function createWorkOrder(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (input.assignedStaffRole) payload.assignedStaffRole = clampStr(input.assignedStaffRole, 60);
   if (input.serviceAxis) payload.serviceAxis = input.serviceAxis;
   if (input.unlinkedReason) payload.unlinkedReason = clampStr(input.unlinkedReason, 60);
   if (input.importBatchId) payload.importBatchId = clampStr(input.importBatchId, 128);
   if (input.sourceSheet) payload.sourceSheet = clampStr(input.sourceSheet, 120);
   if (typeof input.sourceRow === 'number' && input.sourceRow >= 0) payload.sourceRow = Math.round(input.sourceRow);
   if (input.machineInfo) payload.machineInfo = clampStr(input.machineInfo, 200);
+  if (Array.isArray(input.evidencePhotos) && input.evidencePhotos.length > 0) {
+    payload.evidencePhotos = input.evidencePhotos.slice(0, 4).map((u) => clampStr(u, 200000)).filter(Boolean);
+  }
 
   try {
     await setDoc(doc(db, 'workOrders', id), payload);
@@ -551,8 +724,12 @@ export async function updateWorkOrder(
   } else if (input.unlinkedReason) {
     patch.unlinkedReason = clampStr(input.unlinkedReason, 60);
   }
+  if (input.assignedStaffRole !== undefined) patch.assignedStaffRole = clampStr(input.assignedStaffRole, 60);
   if (input.serviceAxis) patch.serviceAxis = input.serviceAxis;
   if (input.machineInfo !== undefined) patch.machineInfo = clampStr(input.machineInfo, 200);
+  if (input.evidencePhotos !== undefined) {
+    patch.evidencePhotos = input.evidencePhotos.slice(0, 4).map((u) => clampStr(u, 200000)).filter(Boolean);
+  }
 
   try {
     await updateDoc(doc(db, 'workOrders', id), patch);
@@ -610,7 +787,7 @@ export async function saveServiceCatalogItem(
     } else {
       await updateDoc(doc(db, 'serviceCatalog', id), data);
     }
-    return {
+    const saved: ServiceCatalogItem = {
       id,
       ownerId: uid,
       name: data.name,
@@ -620,6 +797,8 @@ export async function saveServiceCatalogItem(
       estimatedCost: data.estimatedCost,
       notes: data.notes,
     };
+    void upsertPublicServiceProjection(saved).catch(() => {});
+    return saved;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `serviceCatalog/${id}`);
   }
@@ -628,6 +807,7 @@ export async function saveServiceCatalogItem(
 export async function deleteServiceCatalogItem(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'serviceCatalog', id));
+    void deleteDoc(doc(db, 'publicServices', id)).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `serviceCatalog/${id}`);
   }
@@ -668,7 +848,9 @@ export async function saveCourse(
       await updateDoc(doc(db, 'courses', id), data);
     }
     const { updatedAt: _u, ...rest } = data;
-    return { id, ownerId: uid, code, ...rest };
+    const saved = { id, ownerId: uid, code, ...rest };
+    void upsertPublicCourseProjection(saved).catch(() => {});
+    return saved;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `courses/${id}`);
   }
@@ -684,9 +866,11 @@ export async function deleteCourseDoc(
       relatedModules.forEach((m) => batch.delete(doc(db, 'courseModules', m.id)));
       batch.delete(doc(db, 'courses', id));
       await batch.commit();
+      void deleteDoc(doc(db, 'publicCourses', id)).catch(() => {});
       return;
     }
     await deleteDoc(doc(db, 'courses', id));
+    void deleteDoc(doc(db, 'publicCourses', id)).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `courses/${id}`);
   }
@@ -750,6 +934,7 @@ export async function createEnrollment(
   course: Course,
   input: {
     studentName: string;
+    studentRut?: string;
     studentPhone: string;
     clientId: string;
     selectedModules?: string;
@@ -765,7 +950,8 @@ export async function createEnrollment(
   const paymentStatus =
     amountPaid >= totalFee && totalFee > 0 ? 'Pagado' : amountPaid > 0 ? 'Abono' : 'Pendiente';
   const nextCount = course.enrolledCount + 1;
-  const payload = {
+  const studentRut = clampStr(formatRUT(input.studentRut), 20);
+  const payload: Record<string, unknown> = {
     ownerId: uid,
     courseId: course.id,
     courseTitle: clampStr(course.title, 140),
@@ -780,6 +966,7 @@ export async function createEnrollment(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (studentRut) payload.studentRut = studentRut;
 
   try {
     const batch = writeBatch(db);
@@ -817,6 +1004,31 @@ export async function updateEnrollmentPayment(
   }
 }
 
+export async function updateEnrollmentProgress(
+  id: string,
+  moduleProgress: Record<string, ModuleEvaluation>
+): Promise<Record<string, ModuleEvaluation>> {
+  const sanitized: Record<string, ModuleEvaluation> = {};
+  Object.entries(moduleProgress)
+    .slice(0, 30)
+    .forEach(([modId, ev]) => {
+      sanitized[modId] = {
+        completed: Boolean(ev.completed),
+        grade: clampStr(ev.grade, 24),
+        note: clampStr(ev.note, 200),
+      };
+    });
+  try {
+    await updateDoc(doc(db, 'enrollments', id), {
+      moduleProgress: sanitized,
+      updatedAt: serverTimestamp(),
+    });
+    return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `enrollments/${id}`);
+  }
+}
+
 // --- Store Products & Sales ---
 export async function saveProduct(
   uid: string,
@@ -839,6 +1051,7 @@ export async function saveProduct(
     active: Boolean(input.active),
     updatedAt: serverTimestamp(),
   };
+  if (input.photoUrl !== undefined) data.photoUrl = clampStr(input.photoUrl, 220000);
   if (input.originSource) data.originSource = input.originSource;
   if (input.cutDate !== undefined) data.cutDate = clampStr(normalizeDateInput(input.cutDate), 20);
   if (input.importBatchId && isNew) data.importBatchId = clampStr(input.importBatchId, 128);
@@ -866,7 +1079,9 @@ export async function saveProduct(
       await updateDoc(doc(db, 'products', id), data);
     }
     const { updatedAt: _u, ...rest } = data;
-    return { id, ownerId: uid, ...rest } as Product;
+    const saved = { id, ownerId: uid, ...rest } as Product;
+    void upsertPublicProductProjection(saved).catch(() => {});
+    return saved;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `products/${id}`);
   }
@@ -875,6 +1090,7 @@ export async function saveProduct(
 export async function deleteProductDoc(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'products', id));
+    void deleteDoc(doc(db, 'publicCatalog', id)).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
   }
@@ -890,6 +1106,7 @@ export async function registerSale(
     clientPhone: string;
     sellerId?: string;
     sellerName?: string;
+    sellerRole?: string;
     notes: string;
   }
 ): Promise<{ sale: Sale; nextStock: number }> {
@@ -901,7 +1118,7 @@ export async function registerSale(
   const nextStock = Math.max(0, Number((product.stock - qty).toFixed(2)));
   const normPhone = normalizePhone(input.clientPhone);
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     ownerId: uid,
     code,
     productId: product.id,
@@ -922,6 +1139,7 @@ export async function registerSale(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (input.sellerRole) payload.sellerRole = clampStr(input.sellerRole, 60);
 
   try {
     const batch = writeBatch(db);
@@ -1524,3 +1742,513 @@ export async function bulkDeleteEntities(
     handleFirestoreError(error, OperationType.DELETE, `bulkDelete/${params.entityType}`);
   }
 }
+
+// --- Support Tickets (Chatbot -> Human Escalation Notifications) ---
+export async function createSupportTicket(
+  ownerId: string,
+  input: {
+    clientName: string;
+    clientPhone: string;
+    otCode?: string;
+    question: string;
+    channel: 'portal_chatbot' | 'whatsapp';
+  }
+): Promise<SupportTicket> {
+  const id = generateShortId('tkt');
+  const nowISO = new Date().toISOString();
+  const payload = {
+    ownerId: clampStr(ownerId, 128),
+    clientName: clampStr(input.clientName || 'Visitante portal', 120),
+    clientPhone: clampStr(input.clientPhone, 24),
+    otCode: clampStr(input.otCode, 32),
+    question: clampStr(input.question, 800),
+    channel: input.channel,
+    status: 'Pendiente' as TicketStatus,
+    assignedStaffName: '',
+    replyNote: '',
+    createdAtISO: nowISO,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'supportTickets', id), payload);
+    const { createdAt: _c, updatedAt: _u, ...rest } = payload;
+    return { id, ...rest } as SupportTicket;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `supportTickets/${id}`);
+  }
+}
+
+export async function updateSupportTicketStatus(
+  id: string,
+  status: TicketStatus,
+  assignedStaffName?: string,
+  replyNote?: string
+): Promise<void> {
+  const patch: Record<string, unknown> = {
+    status,
+    updatedAt: serverTimestamp(),
+  };
+  if (assignedStaffName !== undefined) patch.assignedStaffName = clampStr(assignedStaffName, 140);
+  if (replyNote !== undefined) patch.replyNote = clampStr(replyNote, 500);
+  try {
+    await updateDoc(doc(db, 'supportTickets', id), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `supportTickets/${id}`);
+  }
+}
+
+export async function deleteSupportTicket(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'supportTickets', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `supportTickets/${id}`);
+  }
+}
+
+// --- Public Safe Projections (Zero PII, Zero Internal Costs) ---
+function toPublicProductPayload(p: Product) {
+  const payload: Record<string, unknown> = {
+    ownerId: clampStr(p.ownerId, 128),
+    sku: clampStr(p.sku, 40),
+    name: clampStr(p.name, 140),
+    line: p.line,
+    category: clampStr(p.category, 80),
+    description: clampStr(p.description, 600),
+    stock: safeNonNeg(p.stock),
+    unit: clampStr(p.unit || 'unidad', 30),
+    price: safeNonNeg(p.price),
+    sizeOrMeasure: clampStr(p.sizeOrMeasure, 60),
+    imageKey: clampStr(p.imageKey || (p.line === 'Ropa Reciclada' ? 'tiendaReciclada' : 'tiendaTelas'), 60),
+    active: Boolean(p.active),
+    updatedAt: serverTimestamp(),
+  };
+  if (p.photoUrl) payload.photoUrl = clampStr(p.photoUrl, 220000);
+  if (p.originSource) payload.originSource = p.originSource;
+  if (p.hygienization) {
+    payload.hygienization = {
+      preCutDone: Boolean(p.hygienization.preCutDone),
+      focalizedClean: Boolean(p.hygienization.focalizedClean),
+      neutralSoap: Boolean(p.hygienization.neutralSoap),
+      whiteVinegar: Boolean(p.hygienization.whiteVinegar),
+      naturalHerbs: Boolean(p.hygienization.naturalHerbs),
+      sunDried: Boolean(p.hygienization.sunDried),
+      steamIroned: Boolean(p.hygienization.steamIroned),
+      date: clampStr(p.hygienization.date, 20),
+      notes: clampStr(p.hygienization.notes, 300),
+    };
+  }
+  return payload;
+}
+
+export async function upsertPublicProductProjection(product: Product): Promise<void> {
+  await setDoc(doc(db, 'publicCatalog', product.id), toPublicProductPayload(product));
+}
+
+export async function upsertPublicCourseProjection(course: Course): Promise<void> {
+  await setDoc(doc(db, 'publicCourses', course.id), {
+    ownerId: clampStr(course.ownerId, 128),
+    code: clampStr(course.code, 32),
+    title: clampStr(course.title, 140),
+    description: clampStr(course.description, 800),
+    schedule: clampStr(course.schedule, 160),
+    sessions: safeNonNeg(course.sessions),
+    maxSeats: Math.max(1, safeNonNeg(course.maxSeats)),
+    enrolledCount: safeNonNeg(course.enrolledCount),
+    price: safeNonNeg(course.price),
+    imageKey: clampStr(course.imageKey || 'cursoBasico', 60),
+    status: course.status,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function upsertPublicServiceProjection(service: ServiceCatalogItem): Promise<void> {
+  await setDoc(doc(db, 'publicServices', service.id), {
+    ownerId: clampStr(service.ownerId, 128),
+    name: clampStr(service.name, 120),
+    category: clampStr(service.category, 60),
+    garmentDefault: clampStr(service.garmentDefault, 60),
+    price: safeNonNeg(service.price),
+    notes: clampStr(service.notes, 400),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function syncAllPublicProjections(
+  products: Product[],
+  courses: Course[],
+  services: ServiceCatalogItem[]
+): Promise<{ productsCount: number; coursesCount: number; servicesCount: number }> {
+  try {
+    const ops: { col: string; id: string; data: Record<string, unknown> }[] = [];
+    products.slice(0, 120).forEach((p) => {
+      ops.push({ col: 'publicCatalog', id: p.id, data: toPublicProductPayload(p) });
+    });
+    courses.slice(0, 60).forEach((c) => {
+      ops.push({
+        col: 'publicCourses',
+        id: c.id,
+        data: {
+          ownerId: clampStr(c.ownerId, 128),
+          code: clampStr(c.code, 32),
+          title: clampStr(c.title, 140),
+          description: clampStr(c.description, 800),
+          schedule: clampStr(c.schedule, 160),
+          sessions: safeNonNeg(c.sessions),
+          maxSeats: Math.max(1, safeNonNeg(c.maxSeats)),
+          enrolledCount: safeNonNeg(c.enrolledCount),
+          price: safeNonNeg(c.price),
+          imageKey: clampStr(c.imageKey || 'cursoBasico', 60),
+          status: c.status,
+          updatedAt: serverTimestamp(),
+        },
+      });
+    });
+    services.slice(0, 100).forEach((s) => {
+      ops.push({
+        col: 'publicServices',
+        id: s.id,
+        data: {
+          ownerId: clampStr(s.ownerId, 128),
+          name: clampStr(s.name, 120),
+          category: clampStr(s.category, 60),
+          garmentDefault: clampStr(s.garmentDefault, 60),
+          price: safeNonNeg(s.price),
+          notes: clampStr(s.notes, 400),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    });
+
+    const chunkSize = 150;
+    for (let i = 0; i < ops.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      ops.slice(i, i + chunkSize).forEach((op) => {
+        batch.set(doc(db, op.col, op.id), op.data);
+      });
+      await batch.commit();
+    }
+
+    return {
+      productsCount: Math.min(products.length, 120),
+      coursesCount: Math.min(courses.length, 60),
+      servicesCount: Math.min(services.length, 100),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'publicProjections/sync');
+  }
+}
+
+// --- Promotional Banners CRUD (public read, owner/admin write) ---
+export async function saveSiteBanner(
+  uid: string,
+  input: Omit<SiteBanner, 'id' | 'ownerId'> & { id?: string }
+): Promise<SiteBanner> {
+  const isNew = !input.id;
+  const id = input.id || generateShortId('bnr');
+  const data: Record<string, unknown> = {
+    title: clampStr(input.title, 120),
+    subtitle: clampStr(input.subtitle, 280),
+    badge: clampStr(input.badge, 50),
+    ctaLabel: clampStr(input.ctaLabel, 40),
+    ctaTab: input.ctaTab,
+    imageKey: clampStr(input.imageKey || 'hero', 60),
+    active: Boolean(input.active),
+    orderNum: Math.max(1, Math.min(999, Math.round(Number(input.orderNum) || 1))),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.photoUrl !== undefined) {
+    data.photoUrl = clampStr(input.photoUrl, 220000);
+  }
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'siteBanners', id), {
+        ownerId: uid,
+        ...data,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'siteBanners', id), data);
+    }
+    const { updatedAt: _u, ...rest } = data;
+    return { id, ownerId: uid, ...rest } as SiteBanner;
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `siteBanners/${id}`);
+  }
+}
+
+export async function deleteSiteBanner(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'siteBanners', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `siteBanners/${id}`);
+  }
+}
+
+// --- Public Web Orders (unauthenticated create, owner/admin read/manage) ---
+export async function createWebOrder(
+  ownerId: string,
+  input: {
+    clientName: string;
+    clientPhone: string;
+    clientRut?: string;
+    itemType: WebOrderItemType;
+    itemId: string;
+    itemName: string;
+    quantity: number;
+    unitPrice: number;
+    paymentChoice?: PaymentChoice;
+    notes: string;
+  }
+): Promise<WebOrder> {
+  const id = generateShortId('ped');
+  const suffix = String(Math.floor(100000 + Math.random() * 899999));
+  const code = `PED-${suffix}`;
+  const quantity = Math.max(1, Math.min(999, Number(input.quantity) || 1));
+  const unitPrice = safeNonNeg(input.unitPrice);
+  const totalAmount = safeNonNeg(quantity * unitPrice);
+  const nowISO = new Date().toISOString();
+  const safeChoice: PaymentChoice =
+    input.paymentChoice === 'mercado_pago' || input.paymentChoice === 'transferencia'
+      ? input.paymentChoice
+      : 'coordinar';
+  const payload: Record<string, unknown> = {
+    ownerId: clampStr(ownerId, 128),
+    code,
+    clientName: clampStr(input.clientName, 140),
+    clientPhone: clampStr(input.clientPhone, 24),
+    clientRut: clampStr(formatRUT(input.clientRut), 20),
+    itemType: input.itemType,
+    itemId: clampStr(input.itemId, 128),
+    itemName: clampStr(input.itemName, 140),
+    quantity,
+    unitPrice,
+    totalAmount,
+    paymentChoice: safeChoice,
+    notes: clampStr(input.notes, 600),
+    status: 'Recibida' as WebOrderStatus,
+    createdAtISO: nowISO,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'webOrders', id), payload);
+    const { createdAt: _c, updatedAt: _u, ...rest } = payload;
+    return { id, ...rest } as WebOrder;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `webOrders/${id}`);
+  }
+}
+
+export async function updateWebOrderStatus(
+  id: string,
+  status: WebOrderStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'webOrders', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `webOrders/${id}`);
+  }
+}
+
+export async function deleteWebOrder(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'webOrders', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `webOrders/${id}`);
+  }
+}
+
+// --- Team Access Requests (Email/Password registration + Admin approval gate) ---
+export async function submitTeamAccessRequest(
+  uid: string,
+  input: {
+    email: string;
+    fullName: string;
+    requestedRole: StaffRole;
+    notes?: string;
+  }
+): Promise<TeamAccessRequest> {
+  const nowISO = new Date().toISOString();
+  const payload = {
+    uid: clampStr(uid, 128),
+    email: clampStr(input.email.toLowerCase(), 160),
+    fullName: clampStr(input.fullName, 140),
+    requestedRole: input.requestedRole,
+    assignedRole: input.requestedRole,
+    status: 'Pendiente' as TeamAccessStatus,
+    workspaceOwnerId: '',
+    notes: clampStr(input.notes, 400),
+    createdAtISO: nowISO,
+    updatedAtISO: nowISO,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'teamAccessRequests', uid), payload);
+    const { createdAt: _c, updatedAt: _u, ...rest } = payload;
+    return { id: uid, ...rest } as TeamAccessRequest;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `teamAccessRequests/${uid}`);
+  }
+}
+
+export function subscribeMyTeamAccess(
+  uid: string,
+  onData: (req: TeamAccessRequest | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'teamAccessRequests', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData({ id: snap.id, ...(snap.data() as object) } as TeamAccessRequest);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeAllTeamAccessRequests(
+  onData: (rows: TeamAccessRequest[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'teamAccessRequests'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as object) }) as TeamAccessRequest)
+        .sort((a, b) => (b.createdAtISO || '').localeCompare(a.createdAtISO || ''));
+      onData(rows);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export async function updateTeamAccessDecision(
+  reqUid: string,
+  input: {
+    status: TeamAccessStatus;
+    assignedRole: StaffRole;
+    workspaceOwnerId: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const nowISO = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'teamAccessRequests', reqUid), {
+      status: input.status,
+      assignedRole: input.assignedRole,
+      workspaceOwnerId: input.status === 'Aprobado' ? clampStr(input.workspaceOwnerId, 128) : '',
+      notes: clampStr(input.notes, 400),
+      updatedAtISO: nowISO,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `teamAccessRequests/${reqUid}`);
+  }
+}
+
+export async function deleteTeamAccessRequest(reqUid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'teamAccessRequests', reqUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `teamAccessRequests/${reqUid}`);
+  }
+}
+
+// --- Public Site Settings (Payment links, bank transfer info & verified social URLs; zero secrets) ---
+export const DEFAULT_INSTAGRAM_URL = 'https://www.instagram.com/basta_lu_/';
+export const DEFAULT_LINKTREE_URL = 'https://linktr.ee/BASTA_LU';
+export const DEFAULT_BUSINESS_ADDRESS = 'Esmeralda 467, Local C, La Unión, Región de Los Ríos';
+export const DEFAULT_BUSINESS_HOURS = '10:00 a 18:00 hrs · Horario continuado';
+export const DEFAULT_WHATSAPP_PHONE = '56985959652';
+export const DEFAULT_BANNER_INTERVAL_SECONDS = 7;
+
+export const BUSINESS_INFO = {
+  legalName: 'BastaLU SpA',
+  rut: '78.492.952-3',
+  businessActivity:
+    'Reparación, reutilización y venta al por menor de prendas de vestir y accesorios textiles upcycled.',
+  address: 'Esmeralda 467 Local C',
+  commune: 'La Unión',
+  region: 'Los Ríos',
+  fullAddress: DEFAULT_BUSINESS_ADDRESS,
+  hours: DEFAULT_BUSINESS_HOURS,
+  email: 'Contacto.bastalu@gmail.com',
+  phoneDisplay: '+56 9 8595 9652',
+  phoneDigits: DEFAULT_WHATSAPP_PHONE,
+  instagramHandle: '@basta_lu_',
+  instagramUrl: DEFAULT_INSTAGRAM_URL,
+  linktreeUrl: DEFAULT_LINKTREE_URL,
+} as const;
+
+export function subscribePublicSiteSettings(
+  onData: (settings: SiteSettings | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'siteSettings'), limit(1));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(null);
+        return;
+      }
+      const d = snap.docs[0];
+      onData({ ...(d.data() as SiteSettings), ownerId: d.id });
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export async function saveSiteSettings(
+  ownerId: string,
+  input: Omit<SiteSettings, 'ownerId' | 'updatedAtISO'>
+): Promise<SiteSettings> {
+  const nowISO = new Date().toISOString();
+  const payload = {
+    ownerId: clampStr(ownerId, 128),
+    mercadoPagoUrl: clampStr(sanitizeSafeExternalUrl(input.mercadoPagoUrl), 400),
+    bankName: clampStr(input.bankName, 80),
+    bankAccountType: clampStr(input.bankAccountType, 60),
+    bankAccountNumber: clampStr(input.bankAccountNumber, 40),
+    bankRut: clampStr(formatRUT(input.bankRut), 20),
+    bankHolder: clampStr(input.bankHolder, 120),
+    bankEmail: clampStr(input.bankEmail, 160),
+    whatsappPhone: clampStr(input.whatsappPhone.replace(/[^\d+]/g, ''), 24),
+    instagramUrl: clampStr(sanitizeSafeExternalUrl(input.instagramUrl) || DEFAULT_INSTAGRAM_URL, 300),
+    linktreeUrl: clampStr(sanitizeSafeExternalUrl(input.linktreeUrl) || DEFAULT_LINKTREE_URL, 300),
+    facebookUrl: clampStr(sanitizeSafeExternalUrl(input.facebookUrl), 300),
+    tiktokUrl: clampStr(sanitizeSafeExternalUrl(input.tiktokUrl), 300),
+    youtubeUrl: clampStr(sanitizeSafeExternalUrl(input.youtubeUrl), 300),
+    bannerIntervalSeconds: Math.min(
+      15,
+      Math.max(3, Math.round(Number(input.bannerIntervalSeconds) || DEFAULT_BANNER_INTERVAL_SECONDS))
+    ),
+    updatedAtISO: nowISO,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'siteSettings', ownerId), payload);
+    const { updatedAt: _u, ...rest } = payload;
+    return rest as SiteSettings;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `siteSettings/${ownerId}`);
+  }
+}
+
+
+

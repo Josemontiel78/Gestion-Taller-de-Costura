@@ -1,3 +1,5 @@
+import { ASSETS } from './formatters';
+
 export type ThemeId = 'indigo' | 'terracota' | 'salvia' | 'ciruela';
 export type SidebarStyle = 'solid' | 'light';
 
@@ -27,7 +29,7 @@ export const ATELIER_THEMES: AtelierTheme[] = [
     accent: '#B5851B',
     accentSoft: '#FBF6E9',
     swatch: '#1F364D',
-    heroImage: '/src/assets/images/basta_lu_atelier_clean_1798650023368.jpg',
+    heroImage: ASSETS.hero,
   },
   {
     id: 'terracota',
@@ -40,7 +42,7 @@ export const ATELIER_THEMES: AtelierTheme[] = [
     accent: '#4A6B5D',
     accentSoft: '#EEF3F0',
     swatch: '#7C3A2B',
-    heroImage: '/src/assets/images/tienda_telas_accesorios_1798650002998.jpg',
+    heroImage: ASSETS.tiendaTelas,
   },
   {
     id: 'salvia',
@@ -53,7 +55,7 @@ export const ATELIER_THEMES: AtelierTheme[] = [
     accent: '#A67F38',
     accentSoft: '#F8F3E8',
     swatch: '#2B4C42',
-    heroImage: '/src/assets/images/curso_costura_basica_1798650003297.jpg',
+    heroImage: ASSETS.cursoBasico,
   },
   {
     id: 'ciruela',
@@ -66,7 +68,7 @@ export const ATELIER_THEMES: AtelierTheme[] = [
     accent: '#B07D2B',
     accentSoft: '#FBF4E7',
     swatch: '#4C2F4B',
-    heroImage: '/src/assets/images/tienda_ropa_reciclada_1798650003201.jpg',
+    heroImage: ASSETS.tiendaReciclada,
   },
 ];
 

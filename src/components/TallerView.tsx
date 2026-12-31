@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   MessageCircle,
   Pencil,
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AuditLogEntry,
@@ -130,6 +132,7 @@ export const TallerView: React.FC<Props> = ({
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<WorkOrder | null>(null);
   const [deleteOrderLoading, setDeleteOrderLoading] = useState(false);
   const [deleteOrderError, setDeleteOrderError] = useState<string | null>(null);
+  const [previewPhotosOrder, setPreviewPhotosOrder] = useState<WorkOrder | null>(null);
 
   const clientMap = useMemo(() => {
     const map: Record<string, Client> = {};
@@ -400,6 +403,17 @@ export const TallerView: React.FC<Props> = ({
                                   · {order.assignedStaffName}
                                 </span>
                               )}
+                              {order.evidencePhotos && order.evidencePhotos.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewPhotosOrder(order)}
+                                  className="ml-2 inline-flex items-center gap-0.5 text-[#067647] font-medium hover:underline"
+                                  title="Ver fotos de evidencia"
+                                >
+                                  <Camera className="w-3 h-3" />
+                                  {order.evidencePhotos.length}
+                                </button>
+                              )}
                               {!isUnlinked && !phoneVal.valid && (
                                 <span className="ml-2 text-[#B42318] font-medium inline-flex items-center gap-0.5">
                                   <AlertCircle className="w-3 h-3" />
@@ -562,6 +576,42 @@ export const TallerView: React.FC<Props> = ({
           setDeleteOrderTarget(null);
         }}
       />
+
+      {previewPhotosOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-2xl bg-white rounded-xl overflow-hidden shadow-xl max-h-[90dvh] flex flex-col">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E2DC]">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-[#1C1F26]">
+                  Evidencia fotográfica · {previewPhotosOrder.code}
+                </h3>
+                <p className="text-xs text-[#5B616E]">
+                  {previewPhotosOrder.clientName}
+                  {previewPhotosOrder.assignedStaffName ? ` · ${previewPhotosOrder.assignedStaffName}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPhotosOrder(null)}
+                className="p-1.5 rounded-lg text-[#5B616E] hover:bg-[#F0EDE7]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(previewPhotosOrder.evidencePhotos || []).map((url, idx) => (
+                <div key={idx} className="rounded-lg overflow-hidden border border-[#E5E2DC] bg-[#F8F7F4]">
+                  <img src={url} alt={`Evidencia ${idx + 1}`} className="w-full h-56 object-cover" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

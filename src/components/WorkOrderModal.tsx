@@ -26,12 +26,14 @@ import {
   validateRUT,
 } from '../utils/formatters';
 import { CurrencyInput } from './CurrencyInput';
+import { MultiImageEvidenceField } from './ImageUploaderField';
 
 interface Props {
   open: boolean;
   editingOrder: WorkOrder | null;
   clients: Client[];
   staff: StaffMember[];
+  activeProfileId?: string;
   serviceCatalog: ServiceCatalogItem[];
   onClose: () => void;
   onQuickCreateClient: (input: { fullName: string; phoneRaw: string; rut: string }) => Promise<Client>;
@@ -74,6 +76,7 @@ export const WorkOrderModal: React.FC<Props> = ({
   editingOrder,
   clients,
   staff,
+  activeProfileId,
   serviceCatalog,
   onClose,
   onQuickCreateClient,
@@ -97,6 +100,7 @@ export const WorkOrderModal: React.FC<Props> = ({
   const [noticeDate, setNoticeDate] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [evidencePhotos, setEvidencePhotos] = useState<string[]>([]);
   const [items, setItems] = useState<WorkOrderItem[]>([makeEmptyItem()]);
 
   const [saving, setSaving] = useState(false);
@@ -124,12 +128,13 @@ export const WorkOrderModal: React.FC<Props> = ({
       setNoticeDate(normalizeDateInput(editingOrder.noticeDate));
       setDeliveryDate(normalizeDateInput(editingOrder.deliveryDate));
       setNotes(editingOrder.notes || '');
+      setEvidencePhotos(editingOrder.evidencePhotos || []);
       setItems(editingOrder.items.length > 0 ? editingOrder.items : [makeEmptyItem()]);
     } else {
       // Never auto-select clients[0] (which used to default silently to Tomás Herrera Díaz)
       setClientId('');
       setClientQuery('');
-      setAssignedStaffId('');
+      setAssignedStaffId(activeProfileId || '');
       setEntryDate(todayISO());
       setDueDate('');
       setStatus('Recibida');
@@ -138,6 +143,7 @@ export const WorkOrderModal: React.FC<Props> = ({
       setNoticeDate('');
       setDeliveryDate('');
       setNotes('');
+      setEvidencePhotos([]);
       setItems([makeEmptyItem()]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -260,6 +266,8 @@ export const WorkOrderModal: React.FC<Props> = ({
           clientPhone: client.phone,
           assignedStaffId: staffMember?.id || '',
           assignedStaffName: staffMember?.fullName || '',
+          assignedStaffRole: staffMember?.role || '',
+          evidencePhotos,
           entryDate: entryDate || todayISO(),
           dueDate: normalizeDateInput(dueDate),
           status,
@@ -744,6 +752,13 @@ export const WorkOrderModal: React.FC<Props> = ({
               className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1F364D]/20"
             />
           </div>
+
+          <MultiImageEvidenceField
+            label="Evidencia fotográfica del servicio"
+            photos={evidencePhotos}
+            maxPhotos={4}
+            onChange={setEvidencePhotos}
+          />
 
           {/* Live Automatic Summary */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC]">

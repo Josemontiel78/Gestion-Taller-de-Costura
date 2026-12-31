@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Scissors } from 'lucide-react';
 
 interface Props {
@@ -15,6 +15,10 @@ export const ImageWithFallback: React.FC<Props> = ({
   fallbackLabel,
 }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed || !src) {
     return (

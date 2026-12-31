@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Clock,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   Course,
@@ -14,6 +18,8 @@ import {
   STAFF_ROLES,
   StaffMember,
   StaffRole,
+  TeamAccessRequest,
+  TeamAccessStatus,
   WorkOrder,
 } from '../types/models';
 import {
@@ -23,12 +29,24 @@ import {
   validateRUT,
 } from '../utils/formatters';
 import { ConfirmModal } from './ConfirmModal';
+import { ImageUploaderField } from './ImageUploaderField';
+import { getRolePermissions } from '../utils/rbac';
 
 interface Props {
   staff: StaffMember[];
   workOrders: WorkOrder[];
   courses: Course[];
   sales: Sale[];
+  activeProfileId?: string;
+  isAdmin?: boolean;
+  accessRequests?: TeamAccessRequest[];
+  onDecideAccess?: (
+    reqUid: string,
+    status: TeamAccessStatus,
+    assignedRole: StaffRole
+  ) => Promise<void>;
+  onDeleteAccessRequest?: (reqUid: string) => Promise<void>;
+  onSelectActiveProfile?: (id: string) => void;
   onSaveStaff: (
     input: Omit<StaffMember, 'id' | 'ownerId' | 'code'> & { id?: string; code?: string }
   ) => Promise<void>;
@@ -40,9 +58,17 @@ export const StaffView: React.FC<Props> = ({
   workOrders,
   courses,
   sales,
+  activeProfileId,
+  isAdmin = false,
+  accessRequests = [],
+  onDecideAccess,
+  onDeleteAccessRequest,
+  onSelectActiveProfile,
   onSaveStaff,
   onDeleteStaff,
 }) => {
+  const [roleChoices, setRoleChoices] = useState<Record<string, StaffRole>>({});
+  const [decidingUid, setDecidingUid] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<'Todos' | StaffRole>('Todos');
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -58,6 +84,7 @@ export const StaffView: React.FC<Props> = ({
   const [commissionPct, setCommissionPct] = useState(0);
   const [active, setActive] = useState(true);
   const [notes, setNotes] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const statsByStaff = useMemo(() => {
@@ -112,6 +139,7 @@ export const StaffView: React.FC<Props> = ({
     setCommissionPct(0);
     setActive(true);
     setNotes('');
+    setPhotoUrl('');
     setFormError(null);
     setModalOpen(true);
   };
@@ -126,6 +154,7 @@ export const StaffView: React.FC<Props> = ({
     setCommissionPct(m.commissionPct || 0);
     setActive(m.active);
     setNotes(m.notes || '');
+    setPhotoUrl(m.photoUrl || '');
     setFormError(null);
     setModalOpen(true);
   };
@@ -154,6 +183,7 @@ export const StaffView: React.FC<Props> = ({
         commissionPct: Math.min(100, Math.max(0, Number(commissionPct) || 0)),
         active,
         notes: notes.trim(),
+        photoUrl,
       });
       setModalOpen(false);
     } catch (err) {
@@ -181,6 +211,168 @@ export const StaffView: React.FC<Props> = ({
           Nuevo integrante
         </button>
       </div>
+
+      {/* Admin Approval Panel for Team Email/Password Requests — placed at top for immediate visibility */}
+      {isAdmin && onDecideAccess && (
+        <section
+          id="solicitudes-acceso"
+          className="bg-white border-2 border-[#1F364D]/25 rounded-xl overflow-hidden shadow-xs scroll-mt-20"
+        >
+          <div className="px-5 py-4 border-b border-[#E5E2DC] flex flex-wrap items-center justify-between gap-3 bg-[#F8F7F4]">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="w-5 h-5 text-[#1F364D] mt-0.5 shrink-0" />
+              <div>
+                <h2 className="font-display text-lg font-medium text-[#1C1F26] flex flex-wrap items-center gap-2">
+                  Solicitudes de acceso al equipo
+                  {accessRequests.filter((r) => r.status === 'Pendiente').length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFAEB] text-[#B54708] border border-[#FEDF89]">
+                      {accessRequests.filter((r) => r.status === 'Pendiente').length} pendiente(s)
+                    </span>
+                  )}
+                </h2>
+                <p className="text-xs text-[#5B616E]">
+                  Desde aquí apruebas, asignas rol, rechazas o revocas cuentas creadas con correo y contraseña en <strong>Solicitar cuenta</strong>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {accessRequests.length === 0 ? (
+            <div className="p-5 sm:p-6 text-center text-xs text-[#5B616E] space-y-1.5">
+              <p className="font-medium text-[#1C1F26]">
+                Aún no hay solicitudes pendientes ni registradas.
+              </p>
+              <p>
+                Cuando un integrante se registre desde la pantalla de acceso en la pestaña <strong>&ldquo;Solicitar cuenta&rdquo;</strong>, aparecerá en esta tabla con los botones <strong>Aprobar</strong> y <strong>Rechazar</strong>.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#E5E2DC] bg-[#F8F7F4] text-[#5B616E] font-medium">
+                    <th className="py-2.5 px-4">Solicitante</th>
+                    <th className="py-2.5 px-4">Rol asignado</th>
+                    <th className="py-2.5 px-4">Estado</th>
+                    <th className="py-2.5 px-4 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0EDE7]">
+                  {accessRequests.map((req) => {
+                    const selectedRole = roleChoices[req.uid] || req.assignedRole || req.requestedRole;
+                    const busy = decidingUid === req.uid;
+                    return (
+                      <tr key={req.uid} className="hover:bg-[#F8F7F4]/50">
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-[#1C1F26]">{req.fullName}</p>
+                          <p className="text-[11px] text-[#5B616E]">{req.email}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <select
+                            value={selectedRole}
+                            onChange={(e) =>
+                              setRoleChoices((prev) => ({
+                                ...prev,
+                                [req.uid]: e.target.value as StaffRole,
+                              }))
+                            }
+                            aria-label={`Rol para ${req.fullName}`}
+                            className="px-2 py-1 text-xs border border-[#E5E2DC] rounded-md bg-white"
+                          >
+                            {STAFF_ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              req.status === 'Aprobado'
+                                ? 'bg-[#ECFDF3] text-[#067647]'
+                                : req.status === 'Rechazado'
+                                ? 'bg-[#FEF3F2] text-[#B42318]'
+                                : 'bg-[#FFFAEB] text-[#B54708]'
+                            }`}
+                          >
+                            {req.status === 'Aprobado' ? (
+                              <CheckCircle2 className="w-3 h-3" />
+                            ) : req.status === 'Rechazado' ? (
+                              <XCircle className="w-3 h-3" />
+                            ) : (
+                              <Clock className="w-3 h-3" />
+                            )}
+                            {req.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {req.status !== 'Aprobado' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setDecidingUid(req.uid);
+                                  try {
+                                    await onDecideAccess(req.uid, 'Aprobado', selectedRole);
+                                  } finally {
+                                    setDecidingUid(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#067647] text-white font-medium hover:bg-[#055a36] disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3" />
+                                Aprobar
+                              </button>
+                            )}
+                            {req.status !== 'Rechazado' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setDecidingUid(req.uid);
+                                  try {
+                                    await onDecideAccess(req.uid, 'Rechazado', selectedRole);
+                                  } finally {
+                                    setDecidingUid(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#FECDCA] text-[#B42318] font-medium hover:bg-[#FEF3F2] disabled:opacity-50"
+                              >
+                                <X className="w-3 h-3" />
+                                {req.status === 'Aprobado' ? 'Revocar' : 'Rechazar'}
+                              </button>
+                            )}
+                            {onDeleteAccessRequest && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setDecidingUid(req.uid);
+                                  try {
+                                    await onDeleteAccessRequest(req.uid);
+                                  } finally {
+                                    setDecidingUid(null);
+                                  }
+                                }}
+                                className="p-1.5 rounded-md text-[#5B616E] hover:text-[#B42318] hover:bg-[#FEF3F2]"
+                                title="Eliminar registro"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -228,9 +420,9 @@ export const StaffView: React.FC<Props> = ({
           </p>
         </div>
         <div className="bg-white border border-[#E5E2DC] rounded-xl p-4">
-          <p className="text-xs text-[#5B616E]">Costureras / Técnicos</p>
+          <p className="text-xs text-[#5B616E]">Técnicos / Mantención</p>
           <p className="font-mono-num text-2xl font-semibold text-[#1C1F26] mt-1">
-            {staff.filter((s) => s.role === 'Costurera / Técnico' && s.active).length}
+            {staff.filter((s) => (s.role === 'Costurera / Técnico' || s.role === 'Mantenimiento') && s.active).length}
           </p>
         </div>
         <div className="bg-white border border-[#E5E2DC] rounded-xl p-4">
@@ -276,19 +468,42 @@ export const StaffView: React.FC<Props> = ({
                         {m.code}
                       </td>
                       <td className="py-3 px-4">
-                        <p className="font-medium text-[#1C1F26]">
-                          {m.fullName}
-                          {!m.active && <span className="ml-2 text-xs text-[#5B616E]">(Inactivo)</span>}
-                        </p>
-                        <p className="text-xs font-mono-num text-[#5B616E]">
-                          {m.phone || m.email || '—'}
-                        </p>
+                        <div className="flex items-center gap-3">
+                          {m.photoUrl ? (
+                            <img
+                              src={m.photoUrl}
+                              alt={m.fullName}
+                              className="w-9 h-9 rounded-full object-cover border border-[#E5E2DC] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-[#F0EDE7] text-[#1F364D] text-xs font-semibold flex items-center justify-center shrink-0">
+                              {m.fullName.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#1C1F26] flex items-center gap-2">
+                              <span className="truncate">{m.fullName}</span>
+                              {activeProfileId === m.id && (
+                                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#ECFDF3] text-[#067647] border border-[#ABEFC6]">
+                                  Activo ahora
+                                </span>
+                              )}
+                              {!m.active && <span className="text-xs text-[#5B616E]">(Inactivo)</span>}
+                            </p>
+                            <p className="text-xs font-mono-num text-[#5B616E] truncate">
+                              {m.phone || m.email || '—'}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono-num text-xs text-[#5B616E] whitespace-nowrap">
                         {m.rut || '—'}
                       </td>
-                      <td className="py-3 px-4 text-xs font-medium text-[#1C1F26] whitespace-nowrap">
-                        {m.role}
+                      <td className="py-3 px-4 text-xs text-[#1C1F26]">
+                        <span className="font-medium block whitespace-nowrap">{m.role}</span>
+                        <span className="text-[10px] text-[#5B616E] line-clamp-1 max-w-[190px]">
+                          {getRolePermissions(m.role).description}
+                        </span>
                       </td>
                       <td className="py-3 px-4 hidden md:table-cell text-xs text-[#5B616E] tabular-nums">
                         {st.otCount} OT · {st.courseCount} curso(s) · {st.salesCount} venta(s)
@@ -303,6 +518,15 @@ export const StaffView: React.FC<Props> = ({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {onSelectActiveProfile && m.active && activeProfileId !== m.id && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectActiveProfile(m.id)}
+                              className="px-2 py-1 text-[11px] font-medium text-[#1F364D] bg-[#F8F7F4] border border-[#E5E2DC] rounded-md hover:bg-[#F0EDE7]"
+                            >
+                              Usar perfil
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEdit(m)}
@@ -330,6 +554,49 @@ export const StaffView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* RBAC Permissions Matrix Reference */}
+      <section className="bg-white border border-[#E5E2DC] rounded-xl p-5 space-y-3">
+        <div>
+          <h2 className="font-display text-lg font-medium text-[#1C1F26]">Permisos por perfil (RBAC)</h2>
+          <p className="text-xs text-[#5B616E]">Referencia operativa de qué acciones habilita cada rol en el taller.</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#E5E2DC] text-[#5B616E]">
+                <th className="py-2 pr-3 font-medium">Rol</th>
+                <th className="py-2 px-2 text-center font-medium">Clientes</th>
+                <th className="py-2 px-2 text-center font-medium">Órdenes / Fotos</th>
+                <th className="py-2 px-2 text-center font-medium">Ventas</th>
+                <th className="py-2 px-2 text-center font-medium">Precios</th>
+                <th className="py-2 px-2 text-center font-medium">Banners</th>
+                <th className="py-2 px-2 text-center font-medium">Cursos</th>
+                <th className="py-2 px-2 text-center font-medium">Calificar mód.</th>
+                <th className="py-2 px-2 text-center font-medium">Importar / Lotes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0EDE7]">
+              {STAFF_ROLES.map((r) => {
+                const p = getRolePermissions(r);
+                return (
+                  <tr key={r}>
+                    <td className="py-2 pr-3 font-medium text-[#1C1F26] whitespace-nowrap">{r}</td>
+                    <td className="py-2 px-2 text-center">{p.canManageClients ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canManageOrders && p.canUploadServicePhotos ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canRegisterSales ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canUpdatePrices ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canManageBanners ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canManageCourses ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canGradeModules ? '✓' : '—'}</td>
+                    <td className="py-2 px-2 text-center">{p.canImportExcel && p.canBulkDelete ? '✓' : '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* Modal */}
       {modalOpen && (
         <div
@@ -352,6 +619,15 @@ export const StaffView: React.FC<Props> = ({
                   {formError}
                 </div>
               )}
+
+              <ImageUploaderField
+                label="Fotografía de perfil"
+                value={photoUrl}
+                onChange={setPhotoUrl}
+                shape="circle"
+                maxWidth={320}
+                helperText="JPG, PNG o WebP · visible en el selector de perfil y trazabilidad del dashboard."
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

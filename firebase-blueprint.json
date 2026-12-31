@@ -47,12 +47,13 @@
         "code": { "type": "string", "maxLength": 32, "pattern": "^EQ-[0-9]{4,8}$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
         "rut": { "type": "string", "maxLength": 20 },
-        "role": { "type": "string", "enum": ["Vendedor", "Profesor", "Costurera / Técnico", "Administrador"] },
+        "role": { "type": "string", "enum": ["Vendedor", "Profesor", "Costurera / Técnico", "Mantenimiento", "Administrador"] },
         "phone": { "type": "string", "maxLength": 24 },
         "email": { "type": "string", "maxLength": 160 },
         "commissionPct": { "type": "number" },
         "active": { "type": "boolean" },
         "notes": { "type": "string", "maxLength": 600 },
+        "photoUrl": { "type": "string", "maxLength": 220000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -71,12 +72,14 @@
         "clientPhone": { "type": "string", "maxLength": 24 },
         "assignedStaffId": { "type": "string", "maxLength": 128 },
         "assignedStaffName": { "type": "string", "maxLength": 140 },
+        "assignedStaffRole": { "type": "string", "maxLength": 60 },
         "serviceAxis": { "type": "string", "enum": ["educacion", "reparacion", "maquinas", "reutilizados"] },
         "unlinkedReason": { "type": "string", "maxLength": 60 },
         "importBatchId": { "type": "string", "maxLength": 128 },
         "sourceSheet": { "type": "string", "maxLength": 120 },
         "sourceRow": { "type": "number" },
         "machineInfo": { "type": "string", "maxLength": 200 },
+        "evidencePhotos": { "type": "array", "description": "Máximo 4 fotografías de evidencia del servicio (WebP/JPEG comprimidas)." },
         "entryDate": { "type": "string", "maxLength": 20 },
         "dueDate": { "type": "string", "maxLength": 20 },
         "status": {
@@ -180,12 +183,14 @@
         "courseTitle": { "type": "string", "maxLength": 140 },
         "selectedModules": { "type": "string", "maxLength": 400 },
         "studentName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "studentRut": { "type": "string", "maxLength": 20 },
         "studentPhone": { "type": "string", "maxLength": 24 },
         "clientId": { "type": "string", "maxLength": 128 },
         "totalFee": { "type": "number" },
         "amountPaid": { "type": "number" },
         "paymentStatus": { "type": "string", "enum": ["Pagado", "Abono", "Pendiente"] },
         "notes": { "type": "string", "maxLength": 500 },
+        "moduleProgress": { "type": "object", "description": "Avance y evaluaciones por módulo de curso." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -208,6 +213,7 @@
         "price": { "type": "number" },
         "sizeOrMeasure": { "type": "string", "maxLength": 60 },
         "imageKey": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 220000 },
         "active": { "type": "boolean" },
         "importBatchId": { "type": "string", "maxLength": 128 },
         "originSource": { "type": "string", "enum": ["feria", "ropa_americana", "donacion", "descarte_taller", "nuevo"] },
@@ -238,6 +244,7 @@
         "clientPhone": { "type": "string", "maxLength": 24 },
         "sellerId": { "type": "string", "maxLength": 128 },
         "sellerName": { "type": "string", "maxLength": 140 },
+        "sellerRole": { "type": "string", "maxLength": 60 },
         "saleDate": { "type": "string", "maxLength": 20 },
         "notes": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -286,6 +293,175 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "action", "entityType", "mode", "count", "dependentCount", "filterSummary", "reason", "idsPreview", "performedByEmail", "createdAtISO", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "Consulta Derivada (Asistente Virtual)",
+      "description": "Ticket generado cuando el chatbot del Portal de Clientes escala una consulta a atención humana.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 24 },
+        "otCode": { "type": "string", "maxLength": 32 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "channel": { "type": "string", "enum": ["portal_chatbot", "whatsapp"] },
+        "status": { "type": "string", "enum": ["Pendiente", "En atención", "Resuelta"] },
+        "assignedStaffName": { "type": "string", "maxLength": 140 },
+        "replyNote": { "type": "string", "maxLength": 500 },
+        "createdAtISO": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "clientName", "clientPhone", "question", "channel", "status", "createdAtISO", "createdAt", "updatedAt"]
+    },
+    "SiteBanner": {
+      "title": "Banner Publicitario del Portal",
+      "description": "Promoción o portada editable visible públicamente en el portal comercial sin login.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 280 },
+        "badge": { "type": "string", "maxLength": 50 },
+        "ctaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ctaTab": { "type": "string", "enum": ["catalogo", "cursos", "servicios", "seguimiento", "avance"] },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 220000 },
+        "active": { "type": "boolean" },
+        "orderNum": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "subtitle", "badge", "ctaLabel", "ctaTab", "imageKey", "active", "orderNum", "createdAt", "updatedAt"]
+    },
+    "PublicProduct": {
+      "title": "Producto Público (sin costos internos)",
+      "description": "Proyección segura de productos para el portal comercial público.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "line": { "type": "string", "enum": ["Telas y Accesorios", "Ropa Reciclada"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "stock": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "price": { "type": "number" },
+        "sizeOrMeasure": { "type": "string", "maxLength": 60 },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 220000 },
+        "active": { "type": "boolean" },
+        "originSource": { "type": "string", "enum": ["feria", "ropa_americana", "donacion", "descarte_taller", "nuevo"] },
+        "hygienization": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sku", "name", "line", "category", "description", "stock", "unit", "price", "sizeOrMeasure", "imageKey", "active", "updatedAt"]
+    },
+    "PublicCourse": {
+      "title": "Curso Público (sin costos internos)",
+      "description": "Proyección segura de cursos disponibles para el portal comercial público.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 800 },
+        "schedule": { "type": "string", "maxLength": 160 },
+        "sessions": { "type": "number" },
+        "maxSeats": { "type": "number" },
+        "enrolledCount": { "type": "number" },
+        "price": { "type": "number" },
+        "imageKey": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["Abierto", "En curso", "Finalizado", "Completo"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "title", "description", "schedule", "sessions", "maxSeats", "enrolledCount", "price", "imageKey", "status", "updatedAt"]
+    },
+    "PublicService": {
+      "title": "Servicio Público (sin costos internos)",
+      "description": "Proyección segura de servicios y valores referenciales para el portal público.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "garmentDefault": { "type": "string", "maxLength": 60 },
+        "price": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "garmentDefault", "price", "notes", "updatedAt"]
+    },
+    "WebOrder": {
+      "title": "Pedido / Solicitud Web",
+      "description": "Solicitud enviada desde el portal comercial público para productos, cursos o servicios.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32, "pattern": "^PED-[0-9]{4,8}$" },
+        "clientName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "clientPhone": { "type": "string", "maxLength": 24 },
+        "clientRut": { "type": "string", "maxLength": 20 },
+        "itemType": { "type": "string", "enum": ["producto", "curso", "servicio"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 140 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentChoice": { "type": "string", "enum": ["mercado_pago", "transferencia", "coordinar"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["Recibida", "Confirmada", "Entregada", "Cancelada"] },
+        "createdAtISO": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "clientName", "clientPhone", "itemType", "itemId", "itemName", "quantity", "unitPrice", "totalAmount", "notes", "status", "createdAtISO", "createdAt", "updatedAt"]
+    },
+    "TeamAccessRequest": {
+      "title": "Solicitud de Acceso al Equipo",
+      "description": "Registro de cuentas por correo y contraseña pendientes o aprobadas por el administrador.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "requestedRole": { "type": "string", "enum": ["Vendedor", "Profesor", "Costurera / Técnico", "Mantenimiento", "Administrador"] },
+        "assignedRole": { "type": "string", "enum": ["Vendedor", "Profesor", "Costurera / Técnico", "Mantenimiento", "Administrador"] },
+        "status": { "type": "string", "enum": ["Pendiente", "Aprobado", "Rechazado"] },
+        "workspaceOwnerId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAtISO": { "type": "string", "maxLength": 40 },
+        "updatedAtISO": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "requestedRole", "assignedRole", "status", "workspaceOwnerId", "notes", "createdAtISO", "updatedAtISO", "createdAt", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "Configuración Pública de Pagos y Redes",
+      "description": "Enlace oficial Mercado Pago, datos bancarios públicos para transferencia y redes oficiales (sin claves secretas).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mercadoPagoUrl": { "type": "string", "maxLength": 400 },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "bankAccountType": { "type": "string", "maxLength": 60 },
+        "bankAccountNumber": { "type": "string", "maxLength": 40 },
+        "bankRut": { "type": "string", "maxLength": 20 },
+        "bankHolder": { "type": "string", "maxLength": 120 },
+        "bankEmail": { "type": "string", "maxLength": 160 },
+        "whatsappPhone": { "type": "string", "maxLength": 24 },
+        "instagramUrl": { "type": "string", "maxLength": 300 },
+        "linktreeUrl": { "type": "string", "maxLength": 300 },
+        "facebookUrl": { "type": "string", "maxLength": 300 },
+        "tiktokUrl": { "type": "string", "maxLength": 300 },
+        "youtubeUrl": { "type": "string", "maxLength": 300 },
+        "bannerIntervalSeconds": { "type": "number", "minimum": 3, "maximum": 30 },
+        "updatedAtISO": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "mercadoPagoUrl", "bankName", "bankAccountType", "bankAccountNumber", "bankRut", "bankHolder", "bankEmail", "whatsappPhone", "instagramUrl", "linktreeUrl", "updatedAtISO", "updatedAt"]
     }
   },
   "firestore": {
@@ -336,6 +512,38 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Log de auditoría para borrados por lotes e importaciones."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Consultas escaladas desde el asistente virtual del Portal de Clientes."
+    },
+    "/siteBanners/{bannerId}": {
+      "schema": { "$ref": "#/entities/SiteBanner" },
+      "description": "Banners publicitarios visibles en el portal comercial."
+    },
+    "/publicCatalog/{productId}": {
+      "schema": { "$ref": "#/entities/PublicProduct" },
+      "description": "Catálogo público seguro de productos (sin costos internos)."
+    },
+    "/publicCourses/{courseId}": {
+      "schema": { "$ref": "#/entities/PublicCourse" },
+      "description": "Cursos públicos seguros (sin costos internos)."
+    },
+    "/publicServices/{serviceId}": {
+      "schema": { "$ref": "#/entities/PublicService" },
+      "description": "Tarifario público seguro de servicios (sin costos internos)."
+    },
+    "/webOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/WebOrder" },
+      "description": "Pedidos y solicitudes enviados desde el portal comercial público."
+    },
+    "/teamAccessRequests/{reqUid}": {
+      "schema": { "$ref": "#/entities/TeamAccessRequest" },
+      "description": "Solicitudes de acceso con correo y contraseña sujetas a aprobación del administrador."
+    },
+    "/siteSettings/{ownerId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Configuración pública de enlace Mercado Pago, transferencia bancaria y redes oficiales."
     }
   }
 }

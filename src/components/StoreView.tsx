@@ -14,6 +14,7 @@ import {
 import { formatCLP, formatDateCL, getImageByKey } from '../utils/formatters';
 import { buildWhatsAppUrl, generateSaleMessage } from '../utils/whatsapp';
 import { ImageWithFallback } from './ImageWithFallback';
+import { ImageUploaderField } from './ImageUploaderField';
 import { ConfirmModal } from './ConfirmModal';
 import { CurrencyInput } from './CurrencyInput';
 
@@ -21,6 +22,8 @@ interface Props {
   products: Product[];
   sales: Sale[];
   staff: StaffMember[];
+  activeProfile?: StaffMember | null;
+  canUpdatePrices?: boolean;
   onSaveProduct: (input: Omit<Product, 'id' | 'ownerId'> & { id?: string }) => Promise<void>;
   onDeleteProduct: (id: string) => Promise<void>;
   onRegisterSale: (
@@ -32,6 +35,7 @@ interface Props {
       clientPhone: string;
       sellerId?: string;
       sellerName?: string;
+      sellerRole?: string;
       notes: string;
     }
   ) => Promise<Sale>;
@@ -41,6 +45,8 @@ export const StoreView: React.FC<Props> = ({
   products,
   sales,
   staff,
+  activeProfile,
+  canUpdatePrices = true,
   onSaveProduct,
   onDeleteProduct,
   onRegisterSale,
@@ -60,6 +66,7 @@ export const StoreView: React.FC<Props> = ({
   const [price, setPrice] = useState(0);
   const [sizeOrMeasure, setSizeOrMeasure] = useState('');
   const [imageKey, setImageKey] = useState('tiendaTelas');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [originSource, setOriginSource] = useState<TextileOriginSource>('nuevo');
   const [cutDate, setCutDate] = useState('');
   const [hyg, setHyg] = useState<HygienizationLog>({
@@ -104,6 +111,7 @@ export const StoreView: React.FC<Props> = ({
     setPrice(0);
     setSizeOrMeasure('');
     setImageKey('tiendaTelas');
+    setPhotoUrl('');
     setOriginSource('nuevo');
     setCutDate('');
     setHyg({
@@ -133,6 +141,7 @@ export const StoreView: React.FC<Props> = ({
     setPrice(p.price);
     setSizeOrMeasure(p.sizeOrMeasure);
     setImageKey(p.imageKey);
+    setPhotoUrl(p.photoUrl || '');
     setOriginSource(p.originSource || (p.line === 'Ropa Reciclada' ? 'feria' : 'nuevo'));
     setCutDate(p.cutDate || '');
     setHyg(
@@ -169,6 +178,7 @@ export const StoreView: React.FC<Props> = ({
         price: Math.max(0, Number(price) || 0),
         sizeOrMeasure: sizeOrMeasure.trim(),
         imageKey: line === 'Ropa Reciclada' ? 'tiendaReciclada' : imageKey,
+        photoUrl,
         active: true,
         originSource,
         cutDate,
@@ -193,6 +203,7 @@ export const StoreView: React.FC<Props> = ({
         clientPhone: salePhone.trim(),
         sellerId: seller?.id || '',
         sellerName: seller?.fullName || '',
+        sellerRole: seller?.role || '',
         notes: saleNotes.trim(),
       });
       setSaleTarget(null);
@@ -279,7 +290,7 @@ export const StoreView: React.FC<Props> = ({
               >
                 <div className="aspect-[4/3] bg-[#F0EDE7] overflow-hidden">
                   <ImageWithFallback
-                    src={getImageByKey(p.imageKey)}
+                    src={p.photoUrl || getImageByKey(p.imageKey)}
                     alt={p.name}
                     className="w-full h-full object-cover"
                     fallbackLabel={p.name}
@@ -344,7 +355,7 @@ export const StoreView: React.FC<Props> = ({
                         setSalePay('Transferencia');
                         setSaleClient('');
                         setSalePhone('');
-                        setSaleSellerId('');
+                        setSaleSellerId(activeProfile?.id || '');
                         setSaleNotes('');
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1F364D] rounded-lg hover:bg-[#172A3C] disabled:opacity-40 whitespace-nowrap"
@@ -478,13 +489,36 @@ export const StoreView: React.FC<Props> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#5B616E] mb-1">Precio ($)</label>
-                  <CurrencyInput value={price} onChange={setPrice} />
+                  {canUpdatePrices || !editingProduct ? (
+                    <CurrencyInput value={price} onChange={setPrice} />
+                  ) : (
+                    <div
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg bg-[#F8F7F4] text-[#5B616E]"
+                      title="Solo Administrador puede modificar precios"
+                    >
+                      {formatCLP(price)}
+                    </div>
+                  )}
                 </div>
               </div>
+              {editingProduct && !canUpdatePrices && (
+                <p className="text-[11px] text-[#B54708]">
+                  Tu perfil activo solo permite editar fotos/descripción/stock. Para cambiar precios, cambia a Administrador.
+                </p>
+              )}
               <div>
                 <label className="block text-xs font-medium text-[#5B616E] mb-1">Descripción</label>
                 <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg" />
               </div>
+
+              <ImageUploaderField
+                label="Fotografía del producto"
+                value={photoUrl}
+                fallbackSrc={getImageByKey(line === 'Ropa Reciclada' ? 'tiendaReciclada' : imageKey)}
+                onChange={setPhotoUrl}
+                shape="landscape"
+                helperText="JPG, PNG o WebP · máx. 5 MB. Se mostrará en tienda, panel general y portal de clientes."
+              />
 
               {line === 'Ropa Reciclada' && (
                 <div className="p-3.5 rounded-xl bg-[#ECFDF3]/60 border border-[#ABEFC6] space-y-3">
