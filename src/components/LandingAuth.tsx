@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Lock,
   LogOut,
   Mail,
@@ -14,7 +18,12 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import { ASSETS } from '../utils/formatters';
+import {
+  ASSETS,
+  formatRUT,
+  normalizePhone,
+  validateRUT,
+} from '../utils/formatters';
 import {
   AuthErrorInfo,
   FIREBASE_AUTH_PROVIDERS_URL,
@@ -23,22 +32,33 @@ import {
 } from '../lib/firebase';
 import { STAFF_ROLES, StaffRole, TeamAccessRequest } from '../types/models';
 import { ImageWithFallback } from './ImageWithFallback';
+import { ImageUploaderField } from './ImageUploaderField';
+
+export interface TeamRegistrationPayload {
+  fullName: string;
+  rut: string;
+  requestedRole: StaffRole;
+  commissionPct: number;
+  phone: string;
+  email: string;
+  notes: string;
+  photoUrl: string;
+}
 
 interface Props {
   onSignIn: () => void;
   onEmailSignIn?: (email: string, password: string) => Promise<void>;
-  onEmailRegister?: (input: {
-    fullName: string;
-    email: string;
-    password: string;
-    requestedRole: StaffRole;
-  }) => Promise<void>;
+  onEmailRegister?: (input: TeamRegistrationPayload & { password: string }) => Promise<void>;
+  onCompleteGoogleProfile?: (input: TeamRegistrationPayload) => Promise<void>;
   onResetPassword?: (email: string) => Promise<string>;
+  onClearError?: () => void;
   onOpenPortal?: () => void;
   loading: boolean;
   error: AuthErrorInfo | null;
-  // When signed in with Email/Password (or non-admin Google) waiting for admin approval:
+  // When signed in with Email/Password or non-admin Google waiting for profile/approval:
   signedInEmail?: string | null;
+  signedInDisplayName?: string | null;
+  signedInPhotoUrl?: string | null;
   pendingAccess?: TeamAccessRequest | null;
   accessLoading?: boolean;
   onSignOut?: () => void;
@@ -48,11 +68,15 @@ export const LandingAuth: React.FC<Props> = ({
   onSignIn,
   onEmailSignIn,
   onEmailRegister,
+  onCompleteGoogleProfile,
   onResetPassword,
+  onClearError,
   onOpenPortal,
   loading,
   error,
   signedInEmail,
+  signedInDisplayName,
+  signedInPhotoUrl,
   pendingAccess,
   accessLoading,
   onSignOut,
@@ -62,10 +86,39 @@ export const LandingAuth: React.FC<Props> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
+  const [rut, setRut] = useState('');
   const [requestedRole, setRequestedRole] = useState<StaffRole>('Vendedor');
+  const [commissionPct, setCommissionPct] = useState<number>(0);
+  const [phone, setPhone] = useState('');
+  const [notes, setNotes] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [localMsg, setLocalMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [submittingReset, setSubmittingReset] = useState(false);
+  const [submittingProfile, setSubmittingProfile] = useState(false);
+
+  // Prefill Google profile details when a non-admin signed in with Google and has no request yet
+  useEffect(() => {
+    if (signedInEmail && !pendingAccess && !accessLoading) {
+      setEmail((prev) => prev || signedInEmail);
+      if (signedInDisplayName) {
+        setFullName((prev) => prev || signedInDisplayName);
+      }
+      if (signedInPhotoUrl) {
+        setPhotoUrl((prev) => prev || signedInPhotoUrl);
+      }
+    }
+  }, [signedInEmail, signedInDisplayName, signedInPhotoUrl, pendingAccess, accessLoading]);
+
+  const rutCheck = validateRUT(rut);
+  const phoneCheck = normalizePhone(phone);
+
+  const switchTab = (next: 'login' | 'register') => {
+    setAuthTab(next);
+    setLocalMsg(null);
+    onClearError?.();
+  };
 
   const handleCopyDomain = async (domain: string) => {
     try {
@@ -77,9 +130,29 @@ export const LandingAuth: React.FC<Props> = ({
     }
   };
 
+  const validateProfileFields = (emailToValidate: string): string | null => {
+    if (fullName.trim().length < 2) {
+      return 'Ingresa tu nombre completo.';
+    }
+    if (!rut.trim() || !rutCheck.valid) {
+      return rutCheck.error || 'Ingresa un RUT chileno válido (ej: 12.345.678-9).';
+    }
+    if (!phone.trim() || !phoneCheck.valid) {
+      return 'Ingresa un número de WhatsApp válido (ej: +56 9 1234 5678).';
+    }
+    if (!emailToValidate.trim() || !emailToValidate.includes('@')) {
+      return 'Ingresa un correo electrónico válido.';
+    }
+    if (notes.trim().length < 3) {
+      return 'Completa el campo Especialidad / Notas (ej: Costura, ventas, horarios...).';
+    }
+    return null;
+  };
+
   const handleEmailLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalMsg(null);
+    onClearError?.();
     if (!email.trim() || !password) {
       setLocalMsg({ type: 'error', text: 'Ingresa tu correo y contraseña.' });
       return;
@@ -91,12 +164,10 @@ export const LandingAuth: React.FC<Props> = ({
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalMsg(null);
-    if (fullName.trim().length < 2) {
-      setLocalMsg({ type: 'error', text: 'Ingresa tu nombre completo.' });
-      return;
-    }
-    if (!email.trim()) {
-      setLocalMsg({ type: 'error', text: 'Ingresa tu correo electrónico.' });
+    onClearError?.();
+    const profileErr = validateProfileFields(email);
+    if (profileErr) {
+      setLocalMsg({ type: 'error', text: profileErr });
       return;
     }
     if (password.length < 6) {
@@ -110,16 +181,57 @@ export const LandingAuth: React.FC<Props> = ({
     if (!onEmailRegister) return;
     await onEmailRegister({
       fullName: fullName.trim(),
-      email: email.trim(),
-      password,
+      rut: rutCheck.formatted,
       requestedRole,
+      commissionPct: Math.min(100, Math.max(0, Number(commissionPct) || 0)),
+      phone: phoneCheck.normalized,
+      email: email.trim().toLowerCase(),
+      notes: notes.trim(),
+      photoUrl,
+      password,
     });
+  };
+
+  const handleCompleteGoogleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalMsg(null);
+    onClearError?.();
+    const finalEmail = signedInEmail || email;
+    const profileErr = validateProfileFields(finalEmail);
+    if (profileErr) {
+      setLocalMsg({ type: 'error', text: profileErr });
+      return;
+    }
+    if (!onCompleteGoogleProfile) return;
+    setSubmittingProfile(true);
+    try {
+      await onCompleteGoogleProfile({
+        fullName: fullName.trim(),
+        rut: rutCheck.formatted,
+        requestedRole,
+        commissionPct: Math.min(100, Math.max(0, Number(commissionPct) || 0)),
+        phone: phoneCheck.normalized,
+        email: finalEmail.trim().toLowerCase(),
+        notes: notes.trim(),
+        photoUrl,
+      });
+    } catch (err) {
+      setLocalMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No pudimos enviar tu solicitud. Intenta de nuevo.',
+      });
+    } finally {
+      setSubmittingProfile(false);
+    }
   };
 
   const handleForgotPassword = async () => {
     setLocalMsg(null);
     if (!email.trim()) {
-      setLocalMsg({ type: 'error', text: 'Escribe tu correo arriba para enviarte el enlace de recuperación.' });
+      setLocalMsg({
+        type: 'error',
+        text: 'Escribe tu correo arriba para enviarte el enlace de recuperación.',
+      });
       return;
     }
     if (!onResetPassword) return;
@@ -128,15 +240,230 @@ export const LandingAuth: React.FC<Props> = ({
       const msg = await onResetPassword(email.trim());
       setLocalMsg({ type: 'success', text: msg });
     } catch {
-      setLocalMsg({ type: 'error', text: 'No pudimos enviar el correo de recuperación. Verifica la dirección.' });
+      setLocalMsg({
+        type: 'error',
+        text: 'No pudimos enviar el correo de recuperación. Verifica la dirección.',
+      });
     } finally {
       setSubmittingReset(false);
     }
   };
 
-  // Pending / Rejected Approval Screen for non-admin signed-in users
+  // Signed-in non-admin gate:
+  // 1) Loading access state -> spinner
+  // 2) No request doc yet (e.g. first-time Google Sign-In) -> MANDATORY Team Profile Form!
+  // 3) Request exists (Pendiente / Rechazado) -> Status card
   if (signedInEmail) {
+    const needsProfileForm = !accessLoading && !loading && !pendingAccess && Boolean(onCompleteGoogleProfile);
+
+    if (needsProfileForm) {
+      return (
+        <div className="min-h-screen bg-[#F8F7F4] text-[#1C1F26] flex flex-col">
+          <header className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between gap-4 border-b border-[#E5E2DC]">
+            <span className="font-display text-2xl font-semibold tracking-tight text-[#1F364D]">
+              BASTA LU
+            </span>
+            <div className="flex items-center gap-2">
+              {onOpenPortal && (
+                <button
+                  type="button"
+                  onClick={onOpenPortal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1F364D] bg-white border border-[#E5E2DC] rounded-lg hover:bg-[#F0EDE7]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Portal Comercial
+                </button>
+              )}
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#5B616E] bg-white border border-[#E5E2DC] rounded-lg hover:bg-[#F0EDE7]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Cerrar sesión
+                </button>
+              )}
+            </div>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+            <div className="w-full max-w-lg bg-white border border-[#E5E2DC] rounded-2xl p-6 sm:p-7 shadow-xs space-y-5">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B5851B]">
+                  Paso obligatorio antes de autorizar
+                </p>
+                <h1 className="font-display text-2xl font-medium text-[#1C1F26]">
+                  Completa tu ficha del equipo
+                </h1>
+                <p className="text-xs text-[#5B616E] leading-relaxed">
+                  Tu cuenta <strong>{signedInEmail}</strong> ya está conectada. Completa tus datos para enviar la solicitud al administrador. La fotografía es opcional.
+                </p>
+              </div>
+
+              {localMsg && (
+                <p
+                  className={`text-xs rounded-lg px-3.5 py-2.5 border ${
+                    localMsg.type === 'success'
+                      ? 'bg-[#ECFDF3] border-[#ABEFC6] text-[#067647]'
+                      : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
+                  }`}
+                >
+                  {localMsg.text}
+                </p>
+              )}
+
+              <form onSubmit={handleCompleteGoogleSubmit} className="space-y-4">
+                <ImageUploaderField
+                  label="Fotografía de perfil (opcional)"
+                  value={photoUrl}
+                  onChange={setPhotoUrl}
+                  shape="circle"
+                  maxWidth={320}
+                  helperText="JPG, PNG o WebP · visible en el selector de perfil y trazabilidad del dashboard."
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Nombre completo *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Ej: Lucía Morales"
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      RUT chileno *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={rut}
+                      onChange={(e) => setRut(formatRUT(e.target.value))}
+                      placeholder="12.345.678-9"
+                      maxLength={12}
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                    {rut.trim() && (
+                      <p
+                        className={`mt-1 flex items-center gap-1 text-[11px] ${
+                          rutCheck.valid ? 'text-[#067647]' : 'text-[#B42318]'
+                        }`}
+                      >
+                        {rutCheck.valid ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : (
+                          <AlertCircle className="w-3 h-3" />
+                        )}
+                        {rutCheck.valid ? 'RUT válido' : rutCheck.error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Rol solicitado *
+                    </label>
+                    <select
+                      value={requestedRole}
+                      onChange={(e) => setRequestedRole(e.target.value as StaffRole)}
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg bg-white"
+                    >
+                      {STAFF_ROLES.filter((r) => r !== 'Administrador').map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Comisión % (opcional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={commissionPct}
+                      onChange={(e) => setCommissionPct(Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      WhatsApp *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+56 9 1234 5678"
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                    {phone.trim() && !phoneCheck.valid && (
+                      <p className="mt-1 text-[11px] text-[#B42318]">
+                        Incluye código país y 9 dígitos (ej: 56912345678).
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Correo *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      readOnly
+                      value={signedInEmail}
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg bg-[#F8F7F4] text-[#5B616E]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                    Especialidad / Notas *
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Máquinas industriales, sashiko, horarios..."
+                    className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingProfile || loading}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium text-white bg-[#1F364D] rounded-lg hover:bg-[#172A3C] transition-colors disabled:opacity-60"
+                >
+                  {submittingProfile ? 'Enviando solicitud...' : 'Enviar solicitud al administrador'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
     const isRejected = pendingAccess?.status === 'Rechazado';
+    const isBusy = Boolean(accessLoading || loading);
     return (
       <div className="min-h-screen bg-[#F8F7F4] text-[#1C1F26] flex flex-col">
         <header className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between gap-4 border-b border-[#E5E2DC]">
@@ -171,34 +498,30 @@ export const LandingAuth: React.FC<Props> = ({
           <div className="w-full max-w-md bg-white border border-[#E5E2DC] rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs">
             <div
               className={`w-12 h-12 rounded-full mx-auto flex items-center justify-center ${
-                accessLoading
+                isBusy
                   ? 'bg-[#F0EDE7] text-[#1F364D]'
                   : isRejected
                   ? 'bg-[#FEF3F2] text-[#B42318]'
                   : 'bg-[#FFFAEB] text-[#B54708]'
               }`}
             >
-              {isRejected ? (
-                <XCircle className="w-6 h-6" />
-              ) : (
-                <Clock className="w-6 h-6" />
-              )}
+              {isRejected ? <XCircle className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
             </div>
 
             <div className="space-y-1.5">
               <h1 className="font-display text-2xl font-medium text-[#1C1F26]">
-                {accessLoading
+                {isBusy
                   ? 'Verificando tu acceso...'
                   : isRejected
                   ? 'Solicitud no autorizada'
                   : 'Pendiente de autorización'}
               </h1>
               <p className="text-xs sm:text-sm text-[#5B616E] leading-relaxed">
-                {accessLoading
-                  ? 'Estamos comprobando el estado de tu cuenta con el equipo administrador.'
+                {isBusy
+                  ? 'Estamos comprobando el estado de tu solicitud con el equipo administrador.'
                   : isRejected
                   ? 'Tu solicitud de ingreso al panel del equipo fue rechazada o revocada. Si crees que es un error, contacta al administrador.'
-                  : 'Tu cuenta fue registrada correctamente y está esperando la aprobación del equipo administrador. Una vez autorizada, entrarás automáticamente.'}
+                  : 'Tu ficha ya fue enviada al administrador. En cuanto autorice tu perfil entrarás automáticamente al panel.'}
               </p>
             </div>
 
@@ -213,9 +536,27 @@ export const LandingAuth: React.FC<Props> = ({
                     <span className="text-[#5B616E]">Nombre</span>
                     <span className="font-medium text-[#1C1F26]">{pendingAccess.fullName}</span>
                   </div>
+                  {pendingAccess.rut && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5B616E]">RUT</span>
+                      <span className="font-mono-num font-medium text-[#1C1F26]">
+                        {pendingAccess.rut}
+                      </span>
+                    </div>
+                  )}
+                  {pendingAccess.phone && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#5B616E]">WhatsApp</span>
+                      <span className="font-mono-num font-medium text-[#1C1F26]">
+                        {pendingAccess.phone}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#5B616E]">Perfil solicitado</span>
-                    <span className="font-medium text-[#1F364D]">{pendingAccess.requestedRole}</span>
+                    <span className="font-medium text-[#1F364D]">
+                      {pendingAccess.requestedRole}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#5B616E]">Estado</span>
@@ -300,10 +641,17 @@ export const LandingAuth: React.FC<Props> = ({
         </div>
       </header>
 
-      <main id="inicio" className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 lg:py-12 space-y-12 sm:space-y-16">
+      <main
+        id="inicio"
+        className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 lg:py-12 space-y-12 sm:space-y-16"
+      >
         {/* Hero Split with Team Auth Card */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-          <div className="lg:col-span-5 bg-white border border-[#E5E2DC] rounded-2xl p-6 sm:p-7 shadow-xs space-y-5">
+          <div
+            className={`${
+              authTab === 'register' ? 'lg:col-span-6' : 'lg:col-span-5'
+            } bg-white border border-[#E5E2DC] rounded-2xl p-6 sm:p-7 shadow-xs space-y-5 transition-all`}
+          >
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B5851B] mb-1">
                 Acceso exclusivo equipo de trabajo
@@ -312,7 +660,7 @@ export const LandingAuth: React.FC<Props> = ({
                 Panel de gestión BASTA LU
               </h1>
               <p className="text-xs text-[#5B616E] mt-1.5 leading-relaxed">
-                Ingresa con tu correo y contraseña autorizados o solicita tu cuenta. El administrador aprueba el ingreso antes del primer acceso.
+                Ingresa con tu correo y contraseña o solicita tu registro completando tu ficha. El administrador aprueba el ingreso antes del primer acceso.
               </p>
             </div>
 
@@ -369,9 +717,34 @@ export const LandingAuth: React.FC<Props> = ({
                 </a>
               </div>
             ) : error ? (
-              <p className="text-xs text-[#B42318] bg-[#FEF3F2] border border-[#FECDCA] rounded-lg px-3.5 py-2.5">
-                {error.message}
-              </p>
+              <div className="text-xs text-[#B42318] bg-[#FEF3F2] border border-[#FECDCA] rounded-lg px-3.5 py-2.5 space-y-2">
+                <p>{error.message}</p>
+                {(error.code === 'auth/email-already-in-use' ||
+                  error.code === 'auth/invalid-credential' ||
+                  error.code === 'auth/wrong-password') && (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {error.code === 'auth/email-already-in-use' && (
+                      <button
+                        type="button"
+                        onClick={() => switchTab('login')}
+                        className="px-2.5 py-1 rounded bg-white border border-[#FECDCA] text-[#1F364D] font-semibold hover:bg-[#F8F7F4]"
+                      >
+                        Ir a Ingresar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearError?.();
+                        onSignIn();
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#1F364D] text-white font-semibold hover:bg-[#172A3C]"
+                    >
+                      Entrar con Google
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : null}
 
             {localMsg && (
@@ -390,10 +763,7 @@ export const LandingAuth: React.FC<Props> = ({
             <div className="grid grid-cols-2 p-1 bg-[#F0EDE7] rounded-lg border border-[#E5E2DC]">
               <button
                 type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setLocalMsg(null);
-                }}
+                onClick={() => switchTab('login')}
                 className={`py-2 text-xs font-semibold rounded-md transition-colors inline-flex items-center justify-center gap-1.5 ${
                   authTab === 'login'
                     ? 'bg-white text-[#1F364D] shadow-xs'
@@ -405,10 +775,7 @@ export const LandingAuth: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAuthTab('register');
-                  setLocalMsg(null);
-                }}
+                onClick={() => switchTab('register')}
                 className={`py-2 text-xs font-semibold rounded-md transition-colors inline-flex items-center justify-center gap-1.5 ${
                   authTab === 'register'
                     ? 'bg-white text-[#1F364D] shadow-xs'
@@ -451,15 +818,25 @@ export const LandingAuth: React.FC<Props> = ({
                       {submittingReset ? 'Enviando...' : '¿Olvidaste tu clave?'}
                     </button>
                   </div>
-                  <input
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2.5 text-sm border border-[#E5E2DC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1F364D]/20"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full pl-3 pr-10 py-2.5 text-sm border border-[#E5E2DC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1F364D]/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8C92A0] hover:text-[#1C1F26]"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="submit"
@@ -471,72 +848,174 @@ export const LandingAuth: React.FC<Props> = ({
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleRegisterSubmit} className="space-y-3">
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                <ImageUploaderField
+                  label="Fotografía de perfil (opcional)"
+                  value={photoUrl}
+                  onChange={setPhotoUrl}
+                  shape="circle"
+                  maxWidth={320}
+                  helperText="JPG, PNG o WebP · visible en el selector de perfil y trazabilidad del dashboard."
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Nombre completo *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Ej: Lucía Morales"
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      RUT chileno *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={rut}
+                      onChange={(e) => setRut(formatRUT(e.target.value))}
+                      placeholder="12.345.678-9"
+                      maxLength={12}
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                    {rut.trim() && (
+                      <p
+                        className={`mt-1 flex items-center gap-1 text-[11px] ${
+                          rutCheck.valid ? 'text-[#067647]' : 'text-[#B42318]'
+                        }`}
+                      >
+                        {rutCheck.valid ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : (
+                          <AlertCircle className="w-3 h-3" />
+                        )}
+                        {rutCheck.valid ? 'RUT válido' : rutCheck.error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Rol solicitado *
+                    </label>
+                    <select
+                      value={requestedRole}
+                      onChange={(e) => setRequestedRole(e.target.value as StaffRole)}
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg bg-white"
+                    >
+                      {STAFF_ROLES.filter((r) => r !== 'Administrador').map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Comisión % (opcional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={commissionPct}
+                      onChange={(e) => setCommissionPct(Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      WhatsApp *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+56 9 1234 5678"
+                      className="w-full px-3 py-2 text-sm font-mono-num border border-[#E5E2DC] rounded-lg"
+                    />
+                    {phone.trim() && !phoneCheck.valid && (
+                      <p className="mt-1 text-[11px] text-[#B42318]">
+                        Ej: +56 9 1234 5678 (9 dígitos).
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5B616E] mb-1">
+                      Correo electrónico *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="equipo@bastalu.cl"
+                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-[#5B616E] mb-1">
-                    Nombre completo *
+                    Especialidad / Notas *
                   </label>
-                  <input
-                    type="text"
+                  <textarea
                     required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ej: Valentina Lagos"
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Máquinas industriales, sashiko, horarios..."
                     className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#5B616E] mb-1">
-                    Correo electrónico *
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="tu-correo@ejemplo.cl"
-                    className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#5B616E] mb-1">
-                    Perfil / Rol solicitado *
-                  </label>
-                  <select
-                    value={requestedRole}
-                    onChange={(e) => setRequestedRole(e.target.value as StaffRole)}
-                    className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg bg-white"
-                  >
-                    {STAFF_ROLES.filter((r) => r !== 'Administrador').map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-medium text-[#5B616E] mb-1">
                       Contraseña *
                     </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Mín. 6 caracteres"
-                      className="w-full px-3 py-2 text-sm border border-[#E5E2DC] rounded-lg"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Mín. 6 caracteres"
+                        className="w-full pl-3 pr-9 py-2 text-sm border border-[#E5E2DC] rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8C92A0]"
+                      >
+                        {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-[#5B616E] mb-1">
                       Repetir clave *
                     </label>
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
                       autoComplete="new-password"
@@ -547,6 +1026,7 @@ export const LandingAuth: React.FC<Props> = ({
                     />
                   </div>
                 </div>
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -564,7 +1044,7 @@ export const LandingAuth: React.FC<Props> = ({
             <div className="relative py-1">
               <div className="border-t border-[#E5E2DC]" />
               <span className="absolute left-1/2 -translate-x-1/2 -top-1.5 bg-white px-2 text-[11px] text-[#8C92A0]">
-                o acceso administrador
+                o acceso rápido con Google
               </span>
             </div>
 
@@ -579,7 +1059,7 @@ export const LandingAuth: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="lg:col-span-7 space-y-5">
+          <div className={`${authTab === 'register' ? 'lg:col-span-6' : 'lg:col-span-7'} space-y-5`}>
             <div className="overflow-hidden rounded-2xl border border-[#E5E2DC] bg-[#F0EDE7] h-[280px] sm:h-[340px] lg:h-[420px]">
               <ImageWithFallback
                 src={ASSETS.hero}

@@ -17,7 +17,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email in ['montielmarquezjoseeduardo@gmail.com', 'montielmarquez@gmail.com', 'kathyforever329@gmail.com'] ||
+        ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() in ['montielmarquezjoseeduardo@gmail.com', 'montielmarquez@gmail.com', 'kathyforever329@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -644,13 +644,20 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'fullName', 'requestedRole', 'assignedRole',
+          'uid', 'email', 'fullName', 'rut', 'phone', 'photoUrl', 'authMethod',
+          'commissionPct', 'staffId', 'requestedRole', 'assignedRole',
           'status', 'workspaceOwnerId', 'notes', 'createdAtISO', 'updatedAtISO',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && isStr(data.email, 3, 160)
         && isStr(data.fullName, 2, 140)
+        && isOptStr(data, 'rut', 20)
+        && isOptStr(data, 'phone', 24)
+        && isOptStr(data, 'photoUrl', 220000)
+        && (!('authMethod' in data) || data.authMethod in ['email', 'google'])
+        && (!('commissionPct' in data) || ((data.commissionPct is int || data.commissionPct is float) && data.commissionPct >= 0 && data.commissionPct <= 100))
+        && isOptStr(data, 'staffId', 128)
         && isStaffRole(data.requestedRole)
         && isStaffRole(data.assignedRole)
         && data.status in ['Pendiente', 'Aprobado', 'Rechazado']
@@ -701,8 +708,11 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(reqUid) && reqUid == request.auth.uid
         && isValidTeamAccessRequest(incoming())
         && incoming().uid == request.auth.uid
+        && (!('email' in request.auth.token) || !(request.auth.token.email is string) || incoming().email.lower() == request.auth.token.email.lower())
         && incoming().status == 'Pendiente'
         && incoming().workspaceOwnerId == ''
+        && incoming().assignedRole == incoming().requestedRole
+        && (!('staffId' in incoming()) || incoming().staffId == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(reqUid)
@@ -712,7 +722,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'assignedRole', 'workspaceOwnerId', 'notes', 'updatedAtISO', 'updatedAt'
+          'status', 'assignedRole', 'workspaceOwnerId', 'notes', 'commissionPct', 'staffId', 'updatedAtISO', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(reqUid);
     }

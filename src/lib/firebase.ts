@@ -168,13 +168,15 @@ export function parseFriendlyAuthError(err: unknown): AuthErrorInfo {
   ) {
     return {
       code: rawCode,
-      message: 'Correo o contraseña incorrectos. Verifica tus datos o solicita restablecer la clave.',
+      message:
+        'Correo o contraseña incorrectos. Si antes entraste con Google, usa el botón "Continuar con Google" abajo o pulsa "¿Olvidaste tu clave?" para crear una contraseña.',
     };
   }
   if (rawCode === 'auth/email-already-in-use') {
     return {
       code: rawCode,
-      message: 'Este correo ya está registrado. Cambia a la pestaña "Ingresar" para acceder.',
+      message:
+        'Este correo ya tiene una cuenta creada. Si te registraste con Google, usa "Continuar con Google". Si usaste clave, cambia a "Ingresar" (o usa "¿Olvidaste tu clave?").',
     };
   }
   if (rawCode === 'auth/weak-password') {

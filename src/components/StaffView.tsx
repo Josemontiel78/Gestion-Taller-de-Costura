@@ -40,10 +40,12 @@ interface Props {
   activeProfileId?: string;
   isAdmin?: boolean;
   accessRequests?: TeamAccessRequest[];
+  accessError?: string | null;
   onDecideAccess?: (
-    reqUid: string,
+    req: TeamAccessRequest,
     status: TeamAccessStatus,
-    assignedRole: StaffRole
+    assignedRole: StaffRole,
+    commissionPct: number
   ) => Promise<void>;
   onDeleteAccessRequest?: (reqUid: string) => Promise<void>;
   onSelectActiveProfile?: (id: string) => void;
@@ -61,6 +63,7 @@ export const StaffView: React.FC<Props> = ({
   activeProfileId,
   isAdmin = false,
   accessRequests = [],
+  accessError = null,
   onDecideAccess,
   onDeleteAccessRequest,
   onSelectActiveProfile,
@@ -68,6 +71,7 @@ export const StaffView: React.FC<Props> = ({
   onDeleteStaff,
 }) => {
   const [roleChoices, setRoleChoices] = useState<Record<string, StaffRole>>({});
+  const [commissionChoices, setCommissionChoices] = useState<Record<string, number>>({});
   const [decidingUid, setDecidingUid] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<'Todos' | StaffRole>('Todos');
   const [search, setSearch] = useState('');
@@ -166,8 +170,20 @@ export const StaffView: React.FC<Props> = ({
       setFormError('Ingresa el nombre completo.');
       return;
     }
-    if (rut.trim() && !rutCheck.valid) {
-      setFormError(rutCheck.error || 'RUT inválido');
+    if (!rut.trim() || !rutCheck.valid) {
+      setFormError(rutCheck.error || 'Ingresa un RUT chileno válido.');
+      return;
+    }
+    if (!phone.trim() || !phoneCheck.valid) {
+      setFormError('Ingresa un número de WhatsApp válido (ej: 56912345678).');
+      return;
+    }
+    if (!email.trim() || !email.includes('@')) {
+      setFormError('Ingresa un correo electrónico válido.');
+      return;
+    }
+    if (notes.trim().length < 3) {
+      setFormError('Completa el campo Especialidad / Notas.');
       return;
     }
     setSaving(true);
@@ -176,10 +192,10 @@ export const StaffView: React.FC<Props> = ({
         id: editing?.id,
         code: editing?.code,
         fullName: fullName.trim(),
-        rut: rut.trim() ? rutCheck.formatted : '',
+        rut: rutCheck.formatted,
         role,
-        phone: phone.trim() ? (phoneCheck.valid ? phoneCheck.normalized : phone.trim()) : '',
-        email: email.trim(),
+        phone: phoneCheck.normalized,
+        email: email.trim().toLowerCase(),
         commissionPct: Math.min(100, Math.max(0, Number(commissionPct) || 0)),
         active,
         notes: notes.trim(),
@@ -212,7 +228,7 @@ export const StaffView: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Admin Approval Panel for Team Email/Password Requests — placed at top for immediate visibility */}
+      {/* Admin Approval Panel for Team Email/Password & Google Requests — placed at top for immediate visibility */}
       {isAdmin && onDecideAccess && (
         <section
           id="solicitudes-acceso"
@@ -229,21 +245,33 @@ export const StaffView: React.FC<Props> = ({
                       {accessRequests.filter((r) => r.status === 'Pendiente').length} pendiente(s)
                     </span>
                   )}
+                  {accessRequests.filter((r) => r.status === 'Aprobado').length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF3] text-[#067647] border border-[#ABEFC6]">
+                      {accessRequests.filter((r) => r.status === 'Aprobado').length} autorizado(s)
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-[#5B616E]">
-                  Desde aquí apruebas, asignas rol, rechazas o revocas cuentas creadas con correo y contraseña en <strong>Solicitar cuenta</strong>.
+                  Revisa los datos enviados desde <strong>Solicitar cuenta</strong> o <strong>Google</strong>, asigna rol y pulsa <strong>Autorizar</strong>. Al autorizar, se agrega automáticamente al listado del equipo.
                 </p>
               </div>
             </div>
           </div>
 
+          {accessError && (
+            <div className="m-4 p-3 rounded-lg bg-[#FEF3F2] border border-[#FECDCA] text-xs text-[#B42318] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>No pudimos cargar las solicitudes: {accessError}</span>
+            </div>
+          )}
+
           {accessRequests.length === 0 ? (
             <div className="p-5 sm:p-6 text-center text-xs text-[#5B616E] space-y-1.5">
               <p className="font-medium text-[#1C1F26]">
-                Aún no hay solicitudes pendientes ni registradas.
+                Aún no hay solicitudes enviadas.
               </p>
               <p>
-                Cuando un integrante se registre desde la pantalla de acceso en la pestaña <strong>&ldquo;Solicitar cuenta&rdquo;</strong>, aparecerá en esta tabla con los botones <strong>Aprobar</strong> y <strong>Rechazar</strong>.
+                Cuando un integrante se registre desde <strong>&ldquo;Solicitar cuenta&rdquo;</strong> o entre con <strong>Google</strong> y complete su ficha obligatoria, aparecerá aquí con su RUT, WhatsApp, especialidad y los botones <strong>Autorizar</strong> / <strong>Autorizado</strong> / <strong>Rechazar</strong>.
               </p>
             </div>
           ) : (
@@ -251,8 +279,8 @@ export const StaffView: React.FC<Props> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[#E5E2DC] bg-[#F8F7F4] text-[#5B616E] font-medium">
-                    <th className="py-2.5 px-4">Solicitante</th>
-                    <th className="py-2.5 px-4">Rol asignado</th>
+                    <th className="py-2.5 px-4">Solicitante y ficha</th>
+                    <th className="py-2.5 px-4">Rol / Comisión</th>
                     <th className="py-2.5 px-4">Estado</th>
                     <th className="py-2.5 px-4 text-right">Acciones</th>
                   </tr>
@@ -260,14 +288,47 @@ export const StaffView: React.FC<Props> = ({
                 <tbody className="divide-y divide-[#F0EDE7]">
                   {accessRequests.map((req) => {
                     const selectedRole = roleChoices[req.uid] || req.assignedRole || req.requestedRole;
+                    const selectedComm =
+                      commissionChoices[req.uid] !== undefined
+                        ? commissionChoices[req.uid]
+                        : req.commissionPct || 0;
                     const busy = decidingUid === req.uid;
                     return (
-                      <tr key={req.uid} className="hover:bg-[#F8F7F4]/50">
+                      <tr key={req.uid} className="hover:bg-[#F8F7F4]/50 align-top">
                         <td className="py-3 px-4">
-                          <p className="font-medium text-[#1C1F26]">{req.fullName}</p>
-                          <p className="text-[11px] text-[#5B616E]">{req.email}</p>
+                          <div className="flex items-start gap-2.5">
+                            {req.photoUrl ? (
+                              <img
+                                src={req.photoUrl}
+                                alt={req.fullName}
+                                className="w-9 h-9 rounded-full object-cover border border-[#E5E2DC] shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-[#F0EDE7] text-[#1F364D] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                                {req.fullName.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="font-semibold text-[#1C1F26]">{req.fullName}</p>
+                                <span className="px-1.5 py-0.5 rounded bg-[#F0EDE7] text-[#5B616E] text-[10px] font-medium">
+                                  {req.authMethod === 'google' ? 'Google' : 'Correo'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#5B616E]">{req.email}</p>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-num text-[#1C1F26]">
+                                {req.rut && <span>RUT: {req.rut}</span>}
+                                {req.phone && <span>WA: {req.phone}</span>}
+                              </div>
+                              {req.notes && (
+                                <p className="text-[11px] text-[#5B616E] max-w-xs leading-snug">
+                                  {req.notes}
+                                </p>
+                              )}
+                            </div>
+                          </div>
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-4 space-y-1.5">
                           <select
                             value={selectedRole}
                             onChange={(e) =>
@@ -277,7 +338,7 @@ export const StaffView: React.FC<Props> = ({
                               }))
                             }
                             aria-label={`Rol para ${req.fullName}`}
-                            className="px-2 py-1 text-xs border border-[#E5E2DC] rounded-md bg-white"
+                            className="px-2 py-1 text-xs border border-[#E5E2DC] rounded-md bg-white w-full max-w-[175px]"
                           >
                             {STAFF_ROLES.map((r) => (
                               <option key={r} value={r}>
@@ -285,15 +346,34 @@ export const StaffView: React.FC<Props> = ({
                               </option>
                             ))}
                           </select>
+                          <div className="flex items-center gap-1 text-[11px] text-[#5B616E]">
+                            <span>Comisión:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={0.5}
+                              value={selectedComm}
+                              onChange={(e) =>
+                                setCommissionChoices((prev) => ({
+                                  ...prev,
+                                  [req.uid]: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                                }))
+                              }
+                              aria-label={`Comisión para ${req.fullName}`}
+                              className="w-14 px-1.5 py-0.5 text-[11px] font-mono-num border border-[#E5E2DC] rounded bg-white"
+                            />
+                            <span>%</span>
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                               req.status === 'Aprobado'
-                                ? 'bg-[#ECFDF3] text-[#067647]'
+                                ? 'bg-[#ECFDF3] text-[#067647] border border-[#ABEFC6]'
                                 : req.status === 'Rechazado'
-                                ? 'bg-[#FEF3F2] text-[#B42318]'
-                                : 'bg-[#FFFAEB] text-[#B54708]'
+                                ? 'bg-[#FEF3F2] text-[#B42318] border border-[#FECDCA]'
+                                : 'bg-[#FFFAEB] text-[#B54708] border border-[#FEDF89]'
                             }`}
                           >
                             {req.status === 'Aprobado' ? (
@@ -303,27 +383,45 @@ export const StaffView: React.FC<Props> = ({
                             ) : (
                               <Clock className="w-3 h-3" />
                             )}
-                            {req.status}
+                            {req.status === 'Aprobado' ? 'Autorizado' : req.status}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            {req.status !== 'Aprobado' && (
+                            {req.status === 'Aprobado' ? (
                               <button
                                 type="button"
                                 disabled={busy}
                                 onClick={async () => {
                                   setDecidingUid(req.uid);
                                   try {
-                                    await onDecideAccess(req.uid, 'Aprobado', selectedRole);
+                                    await onDecideAccess(req, 'Aprobado', selectedRole, selectedComm);
                                   } finally {
                                     setDecidingUid(null);
                                   }
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#067647] text-white font-medium hover:bg-[#055a36] disabled:opacity-50"
+                                title="Guardar cambios de rol o comisión"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#ECFDF3] border border-[#ABEFC6] text-[#067647] font-semibold hover:bg-[#D1FADF] disabled:opacity-50"
                               >
-                                <Check className="w-3 h-3" />
-                                Aprobar
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Autorizado
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setDecidingUid(req.uid);
+                                  try {
+                                    await onDecideAccess(req, 'Aprobado', selectedRole, selectedComm);
+                                  } finally {
+                                    setDecidingUid(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#067647] text-white font-semibold hover:bg-[#055a36] disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Autorizar
                               </button>
                             )}
                             {req.status !== 'Rechazado' && (
@@ -333,7 +431,7 @@ export const StaffView: React.FC<Props> = ({
                                 onClick={async () => {
                                   setDecidingUid(req.uid);
                                   try {
-                                    await onDecideAccess(req.uid, 'Rechazado', selectedRole);
+                                    await onDecideAccess(req, 'Rechazado', selectedRole, selectedComm);
                                   } finally {
                                     setDecidingUid(null);
                                   }
@@ -621,7 +719,7 @@ export const StaffView: React.FC<Props> = ({
               )}
 
               <ImageUploaderField
-                label="Fotografía de perfil"
+                label="Fotografía de perfil (opcional)"
                 value={photoUrl}
                 onChange={setPhotoUrl}
                 shape="circle"
@@ -645,10 +743,11 @@ export const StaffView: React.FC<Props> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#5B616E] mb-1">
-                    RUT chileno (opcional)
+                    RUT chileno *
                   </label>
                   <input
                     type="text"
+                    required
                     value={rut}
                     onChange={(e) => setRut(formatRUT(e.target.value))}
                     placeholder="12.345.678-9"
@@ -666,7 +765,7 @@ export const StaffView: React.FC<Props> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#5B616E] mb-1">Rol</label>
+                  <label className="block text-xs font-medium text-[#5B616E] mb-1">Rol *</label>
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as StaffRole)}
@@ -695,9 +794,10 @@ export const StaffView: React.FC<Props> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#5B616E] mb-1">WhatsApp</label>
+                  <label className="block text-xs font-medium text-[#5B616E] mb-1">WhatsApp *</label>
                   <input
                     type="text"
+                    required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="569..."
@@ -705,9 +805,10 @@ export const StaffView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#5B616E] mb-1">Correo</label>
+                  <label className="block text-xs font-medium text-[#5B616E] mb-1">Correo *</label>
                   <input
                     type="email"
+                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="equipo@bastalu.cl"
@@ -717,8 +818,9 @@ export const StaffView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#5B616E] mb-1">Especialidad / Notas</label>
+                <label className="block text-xs font-medium text-[#5B616E] mb-1">Especialidad / Notas *</label>
                 <textarea
+                  required
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

@@ -470,11 +470,19 @@ export interface WebOrder {
 
 export type TeamAccessStatus = 'Pendiente' | 'Aprobado' | 'Rechazado';
 
+export type TeamAccessAuthMethod = 'email' | 'google';
+
 export interface TeamAccessRequest {
   id: string;
   uid: string;
   email: string;
   fullName: string;
+  rut?: string;
+  phone?: string;
+  photoUrl?: string;
+  authMethod?: TeamAccessAuthMethod;
+  commissionPct?: number;
+  staffId?: string;
   requestedRole: StaffRole;
   assignedRole: StaffRole;
   status: TeamAccessStatus;

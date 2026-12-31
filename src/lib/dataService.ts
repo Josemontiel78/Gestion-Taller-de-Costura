@@ -2062,21 +2062,33 @@ export async function deleteWebOrder(id: string): Promise<void> {
   }
 }
 
-// --- Team Access Requests (Email/Password registration + Admin approval gate) ---
+// --- Team Access Requests (Email/Password & Google registration + Admin approval gate) ---
 export async function submitTeamAccessRequest(
   uid: string,
   input: {
     email: string;
     fullName: string;
+    rut?: string;
+    phone?: string;
+    photoUrl?: string;
+    authMethod?: 'email' | 'google';
+    commissionPct?: number;
     requestedRole: StaffRole;
     notes?: string;
   }
 ): Promise<TeamAccessRequest> {
   const nowISO = new Date().toISOString();
-  const payload = {
+  const safeCommission = Math.min(100, Math.max(0, Number(input.commissionPct) || 0));
+  const payload: Record<string, unknown> = {
     uid: clampStr(uid, 128),
     email: clampStr(input.email.toLowerCase(), 160),
     fullName: clampStr(input.fullName, 140),
+    rut: clampStr(formatRUT(input.rut), 20),
+    phone: clampStr(input.phone, 24),
+    photoUrl: clampStr(input.photoUrl, 220000),
+    authMethod: input.authMethod === 'google' ? 'google' : 'email',
+    commissionPct: safeCommission,
+    staffId: '',
     requestedRole: input.requestedRole,
     assignedRole: input.requestedRole,
     status: 'Pendiente' as TeamAccessStatus,
@@ -2141,19 +2153,30 @@ export async function updateTeamAccessDecision(
     status: TeamAccessStatus;
     assignedRole: StaffRole;
     workspaceOwnerId: string;
+    commissionPct?: number;
+    staffId?: string;
     notes?: string;
   }
 ): Promise<void> {
   const nowISO = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    status: input.status,
+    assignedRole: input.assignedRole,
+    workspaceOwnerId: input.status === 'Aprobado' ? clampStr(input.workspaceOwnerId, 128) : '',
+    updatedAtISO: nowISO,
+    updatedAt: serverTimestamp(),
+  };
+  if (input.commissionPct !== undefined) {
+    patch.commissionPct = Math.min(100, Math.max(0, Number(input.commissionPct) || 0));
+  }
+  if (input.staffId !== undefined) {
+    patch.staffId = clampStr(input.staffId, 128);
+  }
+  if (input.notes !== undefined) {
+    patch.notes = clampStr(input.notes, 400);
+  }
   try {
-    await updateDoc(doc(db, 'teamAccessRequests', reqUid), {
-      status: input.status,
-      assignedRole: input.assignedRole,
-      workspaceOwnerId: input.status === 'Aprobado' ? clampStr(input.workspaceOwnerId, 128) : '',
-      notes: clampStr(input.notes, 400),
-      updatedAtISO: nowISO,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'teamAccessRequests', reqUid), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `teamAccessRequests/${reqUid}`);
   }

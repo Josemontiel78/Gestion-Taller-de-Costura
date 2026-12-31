@@ -112,7 +112,7 @@ import { ASSETS } from './utils/formatters';
 import { XlsmImportPlan } from './utils/xlsmImporter';
 import { BulkDeletePreview } from './components/BulkDeleteBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LandingAuth } from './components/LandingAuth';
+import { LandingAuth, TeamRegistrationPayload } from './components/LandingAuth';
 import { ClientPortalView } from './components/ClientPortalView';
 import { DashboardView } from './components/DashboardView';
 import { TallerView } from './components/TallerView';
@@ -227,6 +227,7 @@ function BastaLuApp() {
   const [myAccess, setMyAccess] = useState<TeamAccessRequest | null>(null);
   const [accessChecked, setAccessChecked] = useState(false);
   const [accessRequests, setAccessRequests] = useState<TeamAccessRequest[]>([]);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   const isUserAdmin = Boolean(user && isAdminEmail(user.email));
   const pendingAccessCount = accessRequests.filter((r) => r.status === 'Pendiente').length;
@@ -389,9 +390,18 @@ function BastaLuApp() {
   useEffect(() => {
     if (!authReady || !user?.uid || !isUserAdmin) {
       setAccessRequests([]);
+      setAccessError(null);
       return;
     }
-    const unsub = subscribeAllTeamAccessRequests(setAccessRequests, () => {});
+    const unsub = subscribeAllTeamAccessRequests(
+      (rows) => {
+        setAccessRequests(rows);
+        setAccessError(null);
+      },
+      (err) => {
+        setAccessError(parseFriendlyFirestoreError(err));
+      }
+    );
     return () => unsub();
   }, [authReady, user?.uid, isUserAdmin]);
 
@@ -507,12 +517,7 @@ function BastaLuApp() {
     }
   };
 
-  const handleEmailRegister = async (input: {
-    fullName: string;
-    email: string;
-    password: string;
-    requestedRole: StaffRole;
-  }) => {
+  const handleEmailRegister = async (input: TeamRegistrationPayload & { password: string }) => {
     setAuthError(null);
     setAuthLoading(true);
     try {
@@ -521,12 +526,47 @@ function BastaLuApp() {
       await submitTeamAccessRequest(cred.user.uid, {
         email: input.email,
         fullName: input.fullName,
+        rut: input.rut,
+        phone: input.phone,
+        photoUrl: input.photoUrl,
+        authMethod: 'email',
+        commissionPct: input.commissionPct,
         requestedRole: input.requestedRole,
+        notes: input.notes,
       });
       setPortalMode(false);
-      showToast('Solicitud enviada. Espera la autorización del administrador.');
+      showToast('Ficha enviada. Espera la autorización del administrador.');
     } catch (err) {
       setAuthError(parseFriendlyAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleCompleteGoogleProfile = async (input: TeamRegistrationPayload) => {
+    if (!user?.uid) {
+      throw new Error('Sesión no activa. Vuelve a iniciar sesión con Google.');
+    }
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      if (input.fullName.trim() && user.displayName !== input.fullName.trim()) {
+        await updateProfile(user, { displayName: input.fullName.trim() }).catch(() => {});
+      }
+      const saved = await submitTeamAccessRequest(user.uid, {
+        email: user.email || input.email,
+        fullName: input.fullName,
+        rut: input.rut,
+        phone: input.phone,
+        photoUrl: input.photoUrl,
+        authMethod: 'google',
+        commissionPct: input.commissionPct,
+        requestedRole: input.requestedRole,
+        notes: input.notes,
+      });
+      setMyAccess(saved);
+      setPortalMode(false);
+      showToast('Ficha enviada. Espera la autorización del administrador.');
     } finally {
       setAuthLoading(false);
     }
@@ -538,20 +578,73 @@ function BastaLuApp() {
   };
 
   const handleDecideAccess = async (
-    reqUid: string,
+    req: TeamAccessRequest,
     status: TeamAccessStatus,
-    assignedRole: StaffRole
+    assignedRole: StaffRole,
+    commissionPct: number
   ) => {
     if (!user?.uid || !isUserAdmin) return;
-    await updateTeamAccessDecision(reqUid, {
+    const safeComm = Math.min(100, Math.max(0, Number(commissionPct) || 0));
+    const existingStaff =
+      (req.staffId ? staff.find((s) => s.id === req.staffId) : undefined) ||
+      staff.find(
+        (s) =>
+          s.email &&
+          req.email &&
+          s.email.trim().toLowerCase() === req.email.trim().toLowerCase()
+      );
+
+    let linkedStaffId = existingStaff?.id || req.staffId || '';
+
+    if (status === 'Aprobado') {
+      const savedStaff = await saveStaffMember(user.uid, {
+        id: existingStaff?.id,
+        code: existingStaff?.code,
+        fullName: req.fullName,
+        rut: req.rut || existingStaff?.rut || '',
+        role: assignedRole,
+        phone: req.phone || existingStaff?.phone || '',
+        email: req.email,
+        commissionPct: safeComm,
+        active: true,
+        notes: req.notes || existingStaff?.notes || '',
+        photoUrl: req.photoUrl ?? existingStaff?.photoUrl ?? '',
+      });
+      linkedStaffId = savedStaff.id;
+      setStaff((prev) => {
+        const exists = prev.some((s) => s.id === savedStaff.id);
+        return exists
+          ? prev.map((s) => (s.id === savedStaff.id ? savedStaff : s))
+          : [savedStaff, ...prev];
+      });
+    } else if (existingStaff) {
+      const updatedStaff = await saveStaffMember(user.uid, {
+        id: existingStaff.id,
+        code: existingStaff.code,
+        fullName: existingStaff.fullName,
+        rut: existingStaff.rut,
+        role: assignedRole,
+        phone: existingStaff.phone,
+        email: existingStaff.email,
+        commissionPct: safeComm,
+        active: false,
+        notes: existingStaff.notes,
+        photoUrl: existingStaff.photoUrl,
+      });
+      setStaff((prev) => prev.map((s) => (s.id === updatedStaff.id ? updatedStaff : s)));
+    }
+
+    await updateTeamAccessDecision(req.uid, {
       status,
       assignedRole,
       workspaceOwnerId: status === 'Aprobado' ? user.uid : '',
+      commissionPct: safeComm,
+      staffId: linkedStaffId,
     });
     showToast(
       status === 'Aprobado'
-        ? `Acceso autorizado como ${assignedRole}.`
-        : 'Solicitud rechazada o revocada.'
+        ? `${req.fullName} autorizado como ${assignedRole} y agregado al equipo.`
+        : `Acceso de ${req.fullName} rechazado o revocado.`
     );
   };
 
@@ -1145,11 +1238,15 @@ function BastaLuApp() {
         onSignIn={handleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onEmailRegister={handleEmailRegister}
+        onCompleteGoogleProfile={handleCompleteGoogleProfile}
         onResetPassword={handleResetPassword}
+        onClearError={() => setAuthError(null)}
         onOpenPortal={() => setPortalMode(true)}
         loading={authLoading}
         error={authError}
         signedInEmail={user?.email || null}
+        signedInDisplayName={user?.displayName || null}
+        signedInPhotoUrl={user?.photoURL || null}
         pendingAccess={myAccess}
         accessLoading={Boolean(user && !accessChecked)}
         onSignOut={handleSignOut}
@@ -1255,19 +1352,25 @@ function BastaLuApp() {
               type="button"
               onClick={openAccessApprovals}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 mt-2 rounded-lg text-xs font-semibold transition-colors border ${
-                sidebarStyle === 'solid'
-                  ? 'border-amber-300/40 bg-amber-400/15 text-amber-100 hover:bg-amber-400/25'
-                  : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] hover:bg-[#FEF0C7]'
+                pendingAccessCount > 0
+                  ? sidebarStyle === 'solid'
+                    ? 'border-amber-300/60 bg-amber-400/25 text-amber-50 hover:bg-amber-400/35'
+                    : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] hover:bg-[#FEF0C7]'
+                  : sidebarStyle === 'solid'
+                  ? 'border-white/15 bg-white/5 text-white/75 hover:bg-white/10 hover:text-white'
+                  : 'border-[#E5E2DC] bg-[#F8F7F4] text-[#5B616E] hover:bg-[#F0EDE7]'
               }`}
             >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span className="truncate">Autorizar accesos</span>
               </span>
-              {pendingAccessCount > 0 && (
+              {pendingAccessCount > 0 ? (
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B54708] text-white shrink-0">
                   {pendingAccessCount}
                 </span>
+              ) : (
+                <span className="text-[10px] font-medium opacity-70 shrink-0">0</span>
               )}
             </button>
           )}
@@ -1736,6 +1839,7 @@ function BastaLuApp() {
                 activeProfileId={activeProfileId}
                 isAdmin={isUserAdmin}
                 accessRequests={accessRequests}
+                accessError={accessError}
                 onDecideAccess={handleDecideAccess}
                 onDeleteAccessRequest={handleDeleteAccessRequest}
                 onSelectActiveProfile={(id) => {
