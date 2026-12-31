@@ -2009,9 +2009,15 @@ export const ClientPortalView: React.FC<Props> = ({
       )}
 
       <PortalChatbot
-        products={effectiveProducts as Product[]}
-        courses={effectiveCourses as Course[]}
+        products={effectiveProducts}
+        courses={effectiveCourses}
+        services={effectiveServices}
+        courseModules={courseModules}
+        workOrders={workOrders}
+        enrollments={enrollments}
+        siteSettings={siteSettings}
         isAdmin={isAuthenticated}
+        onNavigateTab={handleBannerAction}
         onCreateSupportTicket={onCreateSupportTicket}
       />
 
